@@ -1,0 +1,1182 @@
+{
+ "chains": {
+  "bsc": {
+   "name": "BNB Smart Chain (BSC)",
+   "chainId": 56,
+   "symbol": "BNB",
+   "rpc": "https://bsc-dataseed.binance.org",
+   "rpcBackup": [
+    "https://bsc-rpc.publicnode.com"
+   ],
+   "explorer": "https://bscscan.com",
+   "tokens": [
+    {
+     "symbol": "USDT",
+     "address": "0x55d398326f99059fF775485246999027B3197955"
+    },
+    {
+     "symbol": "USDC",
+     "address": "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"
+    }
+   ]
+  },
+  "eth": {
+   "name": "Ethereum",
+   "chainId": 1,
+   "symbol": "ETH",
+   "rpc": "https://ethereum-rpc.publicnode.com",
+   "explorer": "https://etherscan.io",
+   "tokens": [
+    {
+     "symbol": "USDT",
+     "address": "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+    },
+    {
+     "symbol": "USDC",
+     "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+    }
+   ]
+  },
+  "base": {
+   "name": "Base",
+   "chainId": 8453,
+   "symbol": "ETH",
+   "rpc": "https://mainnet.base.org",
+   "explorer": "https://basescan.org",
+   "tokens": [
+    {
+     "symbol": "USDC",
+     "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+    },
+    {
+     "symbol": "USDT",
+     "address": "0xfde4C96c8593536E31F229EA8f37b2ADa2699bb2"
+    }
+   ]
+  },
+  "arb": {
+   "name": "Arbitrum One",
+   "chainId": 42161,
+   "symbol": "ETH",
+   "rpc": "https://arb1.arbitrum.io/rpc",
+   "explorer": "https://arbiscan.io",
+   "tokens": [
+    {
+     "symbol": "USDT",
+     "address": "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9"
+    },
+    {
+     "symbol": "USDC",
+     "address": "0xaf88d065e77c8cC2239327C5EDb3A432268e5831"
+    }
+   ]
+  }
+ },
+ "dapps": [
+  {
+   "id": "tokenplus",
+   "name": "TokenPlus AI（tokenplus.pro 正式版 · USDT）",
+   "url": "https://tokenplus.pro/",
+   "chain": "bsc",
+   "apiBase": "/tp-api",
+   "notes": "正式版（2026-12-01 核对 tokenplus.pro 前端 JS 与链上）：支付币 = BSC USDT 0x55d3…7955；档位金额从认购合约 getConfig() 读取。登录 = personal_sign 固定文案 + 本地时间（带时区）→ POST /api/auth/login 拿 Bearer token；钱包必须先绑定推荐人才能登录。tokenplus.pro 接口没有跨域头，本页经同源代理 /tp-api（只放行登录和 /api/me）。推荐人资格：根地址 / 股东 / 运营中心 / 认购合约 hasSubscribed=是。认购前检查 subscribeOpen()。授权只授权本档所需的确切金额。",
+   "contracts": {
+    "payToken": "0x55d398326f99059fF775485246999027B3197955",
+    "subscription": "0x287Bc7b9852e2d3977A5ddE8e11A458A40ABFA4F",
+    "binding": "0x923476A7dD7c61c8140344D350Bd0B8BD0dd03aF",
+    "tp": "0x85302FEdc4a4DA4acD2b006425fbbF4CD1b53449",
+    "tpes": "0xa7748cE2eB8771fDA920C1C19C11e6125Bf5DCd7",
+    "finance": "0x101CA242e4b3F955E9Cb9a1D9ACfd7a1cD28221b",
+    "withdraw": "0xE2EF6BFeA09848649b1786b014B30675eAA53293",
+    "buyOrder": "0xcbb47C12195C48cA24e7822A3A8Af82D0A7a9Ef5"
+   },
+   "vars": [
+    {
+     "key": "tier",
+     "label": "认购档位（金额以链上为准，下单前确认框会显示）",
+     "type": "select",
+     "default": "",
+     "options": [
+      {
+       "label": "— 请选择 —",
+       "value": ""
+      },
+      {
+       "label": "第1档",
+       "value": "0"
+      },
+      {
+       "label": "第2档",
+       "value": "1"
+      },
+      {
+       "label": "第3档",
+       "value": "2"
+      }
+     ]
+    },
+    {
+     "key": "inviter",
+     "label": "推荐人地址（未绑定的钱包需要）",
+     "type": "address",
+     "default": ""
+    }
+   ],
+   "login": {
+    "type": "personal_sign",
+    "messageTemplate": "tokenPlusAi is a global distributed network for AI compute.\n{datetime_tz}",
+    "preSteps": [
+     {
+      "type": "read",
+      "label": "检查是否已绑定推荐人",
+      "to": "{c.binding}",
+      "abi": "function isBound(address) view returns (bool)",
+      "args": [
+       "{wallet}"
+      ],
+      "saveAs": "bound"
+     },
+     {
+      "type": "check",
+      "label": "未绑定不能登录",
+      "failIf": {
+       "var": "bound",
+       "eq": "false"
+      },
+      "message": "该钱包还没绑定推荐人，请先执行下单动作（会自动绑定）或“绑定推荐人”"
+     }
+    ],
+    "request": {
+     "method": "POST",
+     "url": "{apiBase}/api/auth/login",
+     "body": {
+      "address": "{wallet_lower}",
+      "message": "{message}",
+      "signature": "{signature}"
+     }
+    },
+    "tokenPath": "token",
+    "tokenHeader": "Authorization",
+    "tokenPrefix": "Bearer ",
+    "postSteps": [
+     {
+      "type": "api",
+      "label": "读取账户信息 /api/me",
+      "method": "GET",
+      "url": "{apiBase}/api/me",
+      "auth": true,
+      "saveAs": "profile",
+      "optional": true
+     }
+    ]
+   },
+   "actions": [
+    {
+     "id": "subscribe",
+     "name": "认购下单（自动绑定推荐人 + 授权 + 认购）",
+     "steps": [
+      {
+       "type": "check",
+       "label": "需要选择档位",
+       "failIf": {
+        "var": "tier",
+        "empty": true
+       },
+       "message": "请先选择认购档位"
+      },
+      {
+       "type": "read",
+       "label": "是否已绑定",
+       "to": "{c.binding}",
+       "abi": "function isBound(address) view returns (bool)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "bound"
+      },
+      {
+       "type": "check",
+       "label": "需要推荐人",
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       },
+       "failIf": {
+        "var": "inviter",
+        "empty": true
+       },
+       "message": "钱包未绑定，请填写推荐人地址"
+      },
+      {
+       "type": "call",
+       "label": "绑定推荐人 bind(inviter)",
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       },
+       "to": "{c.binding}",
+       "abi": "function bind(address)",
+       "args": [
+        "{inviter}"
+       ]
+      },
+      {
+       "type": "read",
+       "label": "是否已认购此档",
+       "to": "{c.subscription}",
+       "abi": "function tierBought(address,uint8) view returns (bool)",
+       "args": [
+        "{wallet}",
+        "{tier}"
+       ],
+       "saveAs": "bought"
+      },
+      {
+       "type": "check",
+       "label": "防重复认购",
+       "failIf": {
+        "var": "bought",
+        "eq": "true"
+       },
+       "message": "这一档已经认购过"
+      },
+      {
+       "type": "read",
+       "label": "认购是否开放 subscribeOpen()",
+       "to": "{c.subscription}",
+       "abi": "function subscribeOpen() view returns (bool)",
+       "saveAs": "subOpen"
+      },
+      {
+       "type": "check",
+       "label": "认购开放检查",
+       "failIf": {
+        "var": "subOpen",
+        "eq": "false"
+       },
+       "message": "认购合约当前已关闭（subscribeOpen=false），不会下单"
+      },
+      {
+       "type": "read",
+       "label": "TP 价格（为 0 时前端显示未定价）",
+       "to": "{c.tp}",
+       "abi": "function price() view returns (uint256)",
+       "saveAs": "tpPrice"
+      },
+      {
+       "type": "check",
+       "label": "价格检查",
+       "failIf": {
+        "var": "tpPrice",
+        "eq": "0"
+       },
+       "message": "TP 价格为 0（前端显示未开放），认购会失败",
+       "warnOnly": true
+      },
+      {
+       "type": "read",
+       "label": "读取档位金额 getConfig()[tier]",
+       "to": "{c.subscription}",
+       "abi": "function getConfig() view returns (uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)",
+       "pick": "{tier}",
+       "saveAs": "payWei"
+      },
+      {
+       "type": "approve",
+       "label": "授权 USDT（只授权本档确切金额）",
+       "token": "{c.payToken}",
+       "spender": "{c.subscription}",
+       "amountWei": "{payWei}"
+      },
+      {
+       "type": "call",
+       "label": "认购 subscribe(tier)",
+       "to": "{c.subscription}",
+       "abi": "function subscribe(uint8)",
+       "args": [
+        "{tier}"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "bind",
+     "name": "仅绑定推荐人",
+     "steps": [
+      {
+       "type": "read",
+       "label": "是否已绑定",
+       "to": "{c.binding}",
+       "abi": "function isBound(address) view returns (bool)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "bound"
+      },
+      {
+       "type": "check",
+       "label": "已绑定则跳过",
+       "failIf": {
+        "var": "bound",
+        "eq": "true"
+       },
+       "message": "已绑定，无需重复"
+      },
+      {
+       "type": "check",
+       "label": "需要推荐人",
+       "failIf": {
+        "var": "inviter",
+        "empty": true
+       },
+       "message": "请填写推荐人地址"
+      },
+      {
+       "type": "call",
+       "label": "绑定推荐人 bind(inviter)",
+       "to": "{c.binding}",
+       "abi": "function bind(address)",
+       "args": [
+        "{inviter}"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "chainBind",
+     "name": "链式绑定",
+     "notes": "按勾选顺序：钱包 i 的推荐人 = 钱包 i-1；第一个用填写的推荐人或主钱包。可勾选「全部绑到同一推荐人」。绑定前用认购合约 tierBought 检查推荐人是否已认购，未认购则停止。顺序执行。",
+     "steps": [
+      {
+       "type": "read",
+       "label": "是否已绑定",
+       "to": "{c.binding}",
+       "abi": "function isBound(address) view returns (bool)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "bound"
+      },
+      {
+       "type": "check",
+       "label": "需要推荐人",
+       "failIf": {
+        "var": "inviter",
+        "empty": true
+       },
+       "message": "请填写推荐人地址",
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       }
+      },
+      {
+       "type": "check",
+       "label": "推荐人已认购",
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       },
+       "failIf": {
+        "var": "inviterEligible",
+        "eq": "false"
+       },
+       "message": "{inviterMsg}"
+      },
+      {
+       "type": "call",
+       "label": "绑定推荐人 bind(inviter)",
+       "to": "{c.binding}",
+       "abi": "function bind(address)",
+       "args": [
+        "{inviter}"
+       ],
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       }
+      }
+     ]
+    },
+    {
+     "id": "chainBindSub",
+     "name": "链式绑定+认购",
+     "notes": "按勾选顺序对每个钱包：绑定推荐人 → 授权 → 认购当前档位，再轮到下一个（这样下一个才能绑到它下面）。保留防重复认购和价格检查。必须顺序执行并等待收据。",
+     "steps": [
+      {
+       "type": "check",
+       "label": "需要选择档位",
+       "failIf": {
+        "var": "tier",
+        "empty": true
+       },
+       "message": "请先选择认购档位"
+      },
+      {
+       "type": "read",
+       "label": "是否已绑定",
+       "to": "{c.binding}",
+       "abi": "function isBound(address) view returns (bool)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "bound"
+      },
+      {
+       "type": "check",
+       "label": "需要推荐人",
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       },
+       "failIf": {
+        "var": "inviter",
+        "empty": true
+       },
+       "message": "钱包未绑定，请填写推荐人地址"
+      },
+      {
+       "type": "check",
+       "label": "推荐人已认购",
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       },
+       "failIf": {
+        "var": "inviterEligible",
+        "eq": "false"
+       },
+       "message": "{inviterMsg}"
+      },
+      {
+       "type": "call",
+       "label": "绑定推荐人 bind(inviter)",
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       },
+       "to": "{c.binding}",
+       "abi": "function bind(address)",
+       "args": [
+        "{inviter}"
+       ]
+      },
+      {
+       "type": "read",
+       "label": "是否已认购此档",
+       "to": "{c.subscription}",
+       "abi": "function tierBought(address,uint8) view returns (bool)",
+       "args": [
+        "{wallet}",
+        "{tier}"
+       ],
+       "saveAs": "bought"
+      },
+      {
+       "type": "check",
+       "label": "防重复认购",
+       "failIf": {
+        "var": "bought",
+        "eq": "true"
+       },
+       "message": "这一档已经认购过"
+      },
+      {
+       "type": "read",
+       "label": "认购是否开放 subscribeOpen()",
+       "to": "{c.subscription}",
+       "abi": "function subscribeOpen() view returns (bool)",
+       "saveAs": "subOpen"
+      },
+      {
+       "type": "check",
+       "label": "认购开放检查",
+       "failIf": {
+        "var": "subOpen",
+        "eq": "false"
+       },
+       "message": "认购合约当前已关闭（subscribeOpen=false），不会下单"
+      },
+      {
+       "type": "read",
+       "label": "TP 价格（为 0 时前端显示未定价）",
+       "to": "{c.tp}",
+       "abi": "function price() view returns (uint256)",
+       "saveAs": "tpPrice"
+      },
+      {
+       "type": "check",
+       "label": "价格检查",
+       "failIf": {
+        "var": "tpPrice",
+        "eq": "0"
+       },
+       "message": "TP 价格为 0（前端显示未开放），认购会失败",
+       "warnOnly": true
+      },
+      {
+       "type": "read",
+       "label": "读取档位金额 getConfig()[tier]",
+       "to": "{c.subscription}",
+       "abi": "function getConfig() view returns (uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)",
+       "pick": "{tier}",
+       "saveAs": "payWei"
+      },
+      {
+       "type": "approve",
+       "label": "授权 USDT（只授权本档确切金额）",
+       "token": "{c.payToken}",
+       "spender": "{c.subscription}",
+       "amountWei": "{payWei}"
+      },
+      {
+       "type": "call",
+       "label": "认购 subscribe(tier)",
+       "to": "{c.subscription}",
+       "abi": "function subscribe(uint8)",
+       "args": [
+        "{tier}"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "status",
+     "name": "只读：查看认购状态",
+     "steps": [
+      {
+       "type": "read",
+       "label": "已绑定",
+       "to": "{c.binding}",
+       "abi": "function isBound(address) view returns (bool)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "bound"
+      },
+      {
+       "type": "read",
+       "label": "已认购过(hasSubscribed)",
+       "to": "{c.subscription}",
+       "abi": "function hasSubscribed(address) view returns (bool)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "hasSub"
+      },
+      {
+       "type": "read",
+       "label": "第1档已购",
+       "to": "{c.subscription}",
+       "abi": "function tierBought(address,uint8) view returns (bool)",
+       "args": [
+        "{wallet}",
+        "0"
+       ],
+       "saveAs": "t0"
+      },
+      {
+       "type": "read",
+       "label": "第2档已购",
+       "to": "{c.subscription}",
+       "abi": "function tierBought(address,uint8) view returns (bool)",
+       "args": [
+        "{wallet}",
+        "1"
+       ],
+       "saveAs": "t1"
+      },
+      {
+       "type": "read",
+       "label": "第3档已购",
+       "to": "{c.subscription}",
+       "abi": "function tierBought(address,uint8) view returns (bool)",
+       "args": [
+        "{wallet}",
+        "2"
+       ],
+       "saveAs": "t2"
+      },
+      {
+       "type": "read",
+       "label": "USDT 余额(wei)",
+       "to": "{c.payToken}",
+       "abi": "function balanceOf(address) view returns (uint256)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "payBal"
+      },
+      {
+       "type": "read",
+       "label": "认购是否开放 subscribeOpen()",
+       "to": "{c.subscription}",
+       "abi": "function subscribeOpen() view returns (bool)",
+       "saveAs": "subOpen"
+      }
+     ]
+    }
+   ],
+   "rev": "2026-12-01",
+   "payTokenSymbol": "USDT"
+  },
+  {
+   "id": "tokenplus-old",
+   "name": "TokenPlus 旧版测试（t1.cpf.today · uuuuu，仅供对照）",
+   "url": "https://t1.cpf.today/#/subscribe",
+   "chain": "bsc",
+   "apiBase": "https://t1.cpf.today",
+   "notes": "旧测试合约：绑定 0x4B57…5FCd、认购 0xC9a7…5aEd53、支付代币 uuuuu（0x45B3…697D，不是 USDT），档位金额以链上 getConfig 为准。后端登录不可用（t1.cpf.today 无跨域头，本页未代理）。",
+   "contracts": {
+    "payToken": "0x45B3162b7E271Bdd0aDe6Fc2ada968EAD225697D",
+    "subscription": "0xC9a7E0b2819731189824eEe06eEc824F7C5aEd53",
+    "binding": "0x4B57614BA1F3126Bf8B5092032c29d1644455FCd",
+    "tp": "0x1cCC90B73B7aa63824A579F40B77F7AC0e882Fd0"
+   },
+   "vars": [
+    {
+     "key": "tier",
+     "label": "认购档位",
+     "type": "select",
+     "default": "0",
+     "options": [
+      {
+       "label": "第1档（10U）",
+       "value": "0"
+      },
+      {
+       "label": "第2档（50U）",
+       "value": "1"
+      },
+      {
+       "label": "第3档（链上读取金额）",
+       "value": "2"
+      }
+     ]
+    },
+    {
+     "key": "inviter",
+     "label": "推荐人地址（未绑定的钱包需要）",
+     "type": "address",
+     "default": ""
+    }
+   ],
+   "login": {
+    "type": "personal_sign",
+    "messageTemplate": "tokenPlusAi is a global distributed network for AI compute.\n{datetime_tz}",
+    "preSteps": [
+     {
+      "type": "read",
+      "label": "检查是否已绑定推荐人",
+      "to": "{c.binding}",
+      "abi": "function isBound(address) view returns (bool)",
+      "args": [
+       "{wallet}"
+      ],
+      "saveAs": "bound"
+     },
+     {
+      "type": "check",
+      "label": "未绑定不能登录",
+      "failIf": {
+       "var": "bound",
+       "eq": "false"
+      },
+      "message": "该钱包还没绑定推荐人，请先执行下单动作（会自动绑定）或“绑定推荐人”"
+     }
+    ],
+    "request": {
+     "method": "POST",
+     "url": "{apiBase}/api/auth/login",
+     "body": {
+      "address": "{wallet_lower}",
+      "message": "{message}",
+      "signature": "{signature}"
+     }
+    },
+    "tokenPath": "token",
+    "tokenHeader": "Authorization",
+    "tokenPrefix": "Bearer ",
+    "postSteps": [
+     {
+      "type": "api",
+      "label": "读取账户信息 /api/me",
+      "method": "GET",
+      "url": "{apiBase}/api/me",
+      "auth": true,
+      "saveAs": "profile",
+      "optional": true
+     }
+    ]
+   },
+   "actions": [
+    {
+     "id": "subscribe",
+     "name": "认购下单（自动绑定推荐人 + 授权 + 认购）",
+     "steps": [
+      {
+       "type": "read",
+       "label": "是否已绑定",
+       "to": "{c.binding}",
+       "abi": "function isBound(address) view returns (bool)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "bound"
+      },
+      {
+       "type": "check",
+       "label": "需要推荐人",
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       },
+       "failIf": {
+        "var": "inviter",
+        "empty": true
+       },
+       "message": "钱包未绑定，请填写推荐人地址"
+      },
+      {
+       "type": "call",
+       "label": "绑定推荐人 bind(inviter)",
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       },
+       "to": "{c.binding}",
+       "abi": "function bind(address)",
+       "args": [
+        "{inviter}"
+       ]
+      },
+      {
+       "type": "read",
+       "label": "是否已认购此档",
+       "to": "{c.subscription}",
+       "abi": "function tierBought(address,uint8) view returns (bool)",
+       "args": [
+        "{wallet}",
+        "{tier}"
+       ],
+       "saveAs": "bought"
+      },
+      {
+       "type": "check",
+       "label": "防重复认购",
+       "failIf": {
+        "var": "bought",
+        "eq": "true"
+       },
+       "message": "这一档已经认购过"
+      },
+      {
+       "type": "read",
+       "label": "TP 价格（为 0 时前端不允许认购）",
+       "to": "{c.tp}",
+       "abi": "function price() view returns (uint256)",
+       "saveAs": "tpPrice"
+      },
+      {
+       "type": "check",
+       "label": "价格检查",
+       "failIf": {
+        "var": "tpPrice",
+        "eq": "0"
+       },
+       "message": "TP 价格为 0（前端显示未开放），认购会失败",
+       "warnOnly": true
+      },
+      {
+       "type": "read",
+       "label": "读取档位金额 getConfig()[tier]",
+       "to": "{c.subscription}",
+       "abi": "function getConfig() view returns (uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)",
+       "pick": "{tier}",
+       "saveAs": "payWei"
+      },
+      {
+       "type": "approve",
+       "label": "授权支付代币",
+       "token": "{c.payToken}",
+       "spender": "{c.subscription}",
+       "amountWei": "{payWei}"
+      },
+      {
+       "type": "call",
+       "label": "认购 subscribe(tier)",
+       "to": "{c.subscription}",
+       "abi": "function subscribe(uint8)",
+       "args": [
+        "{tier}"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "bind",
+     "name": "仅绑定推荐人",
+     "steps": [
+      {
+       "type": "read",
+       "label": "是否已绑定",
+       "to": "{c.binding}",
+       "abi": "function isBound(address) view returns (bool)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "bound"
+      },
+      {
+       "type": "check",
+       "label": "已绑定则跳过",
+       "failIf": {
+        "var": "bound",
+        "eq": "true"
+       },
+       "message": "已绑定，无需重复"
+      },
+      {
+       "type": "check",
+       "label": "需要推荐人",
+       "failIf": {
+        "var": "inviter",
+        "empty": true
+       },
+       "message": "请填写推荐人地址"
+      },
+      {
+       "type": "call",
+       "label": "绑定推荐人 bind(inviter)",
+       "to": "{c.binding}",
+       "abi": "function bind(address)",
+       "args": [
+        "{inviter}"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "chainBind",
+     "name": "链式绑定",
+     "notes": "按勾选顺序：钱包 i 的推荐人 = 钱包 i-1；第一个用填写的推荐人或主钱包。可勾选「全部绑到同一推荐人」。绑定前用认购合约 tierBought 检查推荐人是否已认购，未认购则停止。顺序执行。",
+     "steps": [
+      {
+       "type": "read",
+       "label": "是否已绑定",
+       "to": "{c.binding}",
+       "abi": "function isBound(address) view returns (bool)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "bound"
+      },
+      {
+       "type": "check",
+       "label": "需要推荐人",
+       "failIf": {
+        "var": "inviter",
+        "empty": true
+       },
+       "message": "请填写推荐人地址",
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       }
+      },
+      {
+       "type": "check",
+       "label": "推荐人已认购",
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       },
+       "failIf": {
+        "var": "inviterEligible",
+        "eq": "false"
+       },
+       "message": "{inviterMsg}"
+      },
+      {
+       "type": "call",
+       "label": "绑定推荐人 bind(inviter)",
+       "to": "{c.binding}",
+       "abi": "function bind(address)",
+       "args": [
+        "{inviter}"
+       ],
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       }
+      }
+     ]
+    },
+    {
+     "id": "chainBindSub",
+     "name": "链式绑定+认购",
+     "notes": "按勾选顺序对每个钱包：绑定推荐人 → 授权 → 认购当前档位，再轮到下一个（这样下一个才能绑到它下面）。保留防重复认购和价格检查。必须顺序执行并等待收据。",
+     "steps": [
+      {
+       "type": "read",
+       "label": "是否已绑定",
+       "to": "{c.binding}",
+       "abi": "function isBound(address) view returns (bool)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "bound"
+      },
+      {
+       "type": "check",
+       "label": "需要推荐人",
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       },
+       "failIf": {
+        "var": "inviter",
+        "empty": true
+       },
+       "message": "钱包未绑定，请填写推荐人地址"
+      },
+      {
+       "type": "check",
+       "label": "推荐人已认购",
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       },
+       "failIf": {
+        "var": "inviterEligible",
+        "eq": "false"
+       },
+       "message": "{inviterMsg}"
+      },
+      {
+       "type": "call",
+       "label": "绑定推荐人 bind(inviter)",
+       "skipIf": {
+        "var": "bound",
+        "eq": "true"
+       },
+       "to": "{c.binding}",
+       "abi": "function bind(address)",
+       "args": [
+        "{inviter}"
+       ]
+      },
+      {
+       "type": "read",
+       "label": "是否已认购此档",
+       "to": "{c.subscription}",
+       "abi": "function tierBought(address,uint8) view returns (bool)",
+       "args": [
+        "{wallet}",
+        "{tier}"
+       ],
+       "saveAs": "bought"
+      },
+      {
+       "type": "check",
+       "label": "防重复认购",
+       "failIf": {
+        "var": "bought",
+        "eq": "true"
+       },
+       "message": "这一档已经认购过"
+      },
+      {
+       "type": "read",
+       "label": "TP 价格（为 0 时前端不允许认购）",
+       "to": "{c.tp}",
+       "abi": "function price() view returns (uint256)",
+       "saveAs": "tpPrice"
+      },
+      {
+       "type": "check",
+       "label": "价格检查",
+       "failIf": {
+        "var": "tpPrice",
+        "eq": "0"
+       },
+       "message": "TP 价格为 0（前端显示未开放），认购会失败",
+       "warnOnly": true
+      },
+      {
+       "type": "read",
+       "label": "读取档位金额 getConfig()[tier]",
+       "to": "{c.subscription}",
+       "abi": "function getConfig() view returns (uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256)",
+       "pick": "{tier}",
+       "saveAs": "payWei"
+      },
+      {
+       "type": "approve",
+       "label": "授权支付代币",
+       "token": "{c.payToken}",
+       "spender": "{c.subscription}",
+       "amountWei": "{payWei}"
+      },
+      {
+       "type": "call",
+       "label": "认购 subscribe(tier)",
+       "to": "{c.subscription}",
+       "abi": "function subscribe(uint8)",
+       "args": [
+        "{tier}"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "status",
+     "name": "只读：查看认购状态",
+     "steps": [
+      {
+       "type": "read",
+       "label": "已绑定",
+       "to": "{c.binding}",
+       "abi": "function isBound(address) view returns (bool)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "bound"
+      },
+      {
+       "type": "read",
+       "label": "第1档已购",
+       "to": "{c.subscription}",
+       "abi": "function tierBought(address,uint8) view returns (bool)",
+       "args": [
+        "{wallet}",
+        "0"
+       ],
+       "saveAs": "t0"
+      },
+      {
+       "type": "read",
+       "label": "第2档已购",
+       "to": "{c.subscription}",
+       "abi": "function tierBought(address,uint8) view returns (bool)",
+       "args": [
+        "{wallet}",
+        "1"
+       ],
+       "saveAs": "t1"
+      },
+      {
+       "type": "read",
+       "label": "第3档已购",
+       "to": "{c.subscription}",
+       "abi": "function tierBought(address,uint8) view returns (bool)",
+       "args": [
+        "{wallet}",
+        "2"
+       ],
+       "saveAs": "t2"
+      },
+      {
+       "type": "read",
+       "label": "支付代币余额(wei)",
+       "to": "{c.payToken}",
+       "abi": "function balanceOf(address) view returns (uint256)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "payBal"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "example-siwe",
+   "name": "示例：SIWE 登录 + 通用下单模板（请按实际修改）",
+   "url": "https://example.com",
+   "chain": "bsc",
+   "apiBase": "https://api.example.com",
+   "contracts": {
+    "payToken": "0x55d398326f99059fF775485246999027B3197955",
+    "target": "0x0000000000000000000000000000000000000000"
+   },
+   "vars": [
+    {
+     "key": "amount",
+     "label": "金额（代币单位）",
+     "type": "text",
+     "default": "10"
+    },
+    {
+     "key": "inviter",
+     "label": "推荐人",
+     "type": "address",
+     "default": ""
+    }
+   ],
+   "login": {
+    "type": "siwe",
+    "nonce": {
+     "method": "GET",
+     "url": "{apiBase}/auth/nonce?address={wallet}",
+     "path": "nonce"
+    },
+    "siwe": {
+     "domain": "example.com",
+     "uri": "https://example.com",
+     "statement": "Sign in with Ethereum",
+     "version": "1"
+    },
+    "request": {
+     "method": "POST",
+     "url": "{apiBase}/auth/verify",
+     "body": {
+      "message": "{message}",
+      "signature": "{signature}"
+     }
+    },
+    "tokenPath": "data.token",
+    "tokenHeader": "Authorization",
+    "tokenPrefix": "Bearer "
+   },
+   "actions": [
+    {
+     "id": "buy",
+     "name": "授权 + 购买",
+     "steps": [
+      {
+       "type": "approve",
+       "label": "授权",
+       "token": "{c.payToken}",
+       "spender": "{c.target}",
+       "amount": "{amount}"
+      },
+      {
+       "type": "call",
+       "label": "购买 buy(amount, inviter)",
+       "to": "{c.target}",
+       "abi": "function buy(uint256 amount, address inviter)",
+       "args": [
+        "{units:amount:18}",
+        "{inviter}"
+       ],
+       "value": "0"
+      },
+      {
+       "type": "api",
+       "label": "上报订单（可选）",
+       "method": "POST",
+       "url": "{apiBase}/order/report",
+       "auth": true,
+       "body": {
+        "address": "{wallet}",
+        "tx": "{lastTx}"
+       },
+       "optional": true
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

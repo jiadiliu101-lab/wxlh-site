@@ -1,0 +1,28 @@
+/*
+  X-Frame-Options: DENY
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  X-Robots-Tag: noindex, nofollow
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+/
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://18-140-17-186.sslip.io:8788 https://wxlh-api.jiadiliu101.workers.dev https://api.dexscreener.com https://data-api.binance.vision https://api.binance.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+/index.html
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://18-140-17-186.sslip.io:8788 https://wxlh-api.jiadiliu101.workers.dev https://api.dexscreener.com https://data-api.binance.vision https://api.binance.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+/classic.html
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://18-140-17-186.sslip.io:8788 https://wxlh-api.jiadiliu101.workers.dev https://api.dexscreener.com https://data-api.binance.vision https://api.binance.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+/classic
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://18-140-17-186.sslip.io:8788 https://wxlh-api.jiadiliu101.workers.dev https://api.dexscreener.com https://data-api.binance.vision https://api.binance.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+/wallet
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com https://bsc-dataseed.binance.org https://bsc-rpc.publicnode.com https://ethereum-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io; manifest-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+  Cache-Control: no-store
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+/wallet.html
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://raw.githubusercontent.com https://bsc-dataseed.binance.org https://bsc-rpc.publicnode.com https://ethereum-rpc.publicnode.com https://mainnet.base.org https://arb1.arbitrum.io; manifest-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'
+  Cache-Control: no-store
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+/*.js
+  Cache-Control: public, max-age=300
+/app.css
+  Cache-Control: public, max-age=300
