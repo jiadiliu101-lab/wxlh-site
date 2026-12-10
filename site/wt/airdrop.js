@@ -54,7 +54,7 @@ export function createAirdrop(d) {
       if (!toks.some(t => t.address.toLowerCase() === String(doc.contract).toLowerCase())) toks.unshift({ symbol: doc.token || 'TP', address: doc.contract });
       for (const x of A.extra) if (!toks.some(t => t.address.toLowerCase() === x.address.toLowerCase())) toks.push(x);
       $('adTok').innerHTML = `<div class="row">代币 <select id="adTokSel">${toks.map(t => `<option value="${esc(t.address)}" ${t.address.toLowerCase() === String(doc.contract).toLowerCase() ? 'selected' : ''}>${esc(t.symbol)} · ${short(t.address)}</option>`).join('')}</select><span class="muted">名单指定：${esc(doc.token)} ${esc(doc.contract)}</span></div>
-        <div class="row">其他代币合约 <input id="adCustom" type="text" size="46" placeholder="0x… 代币合约地址（数量按名单里的数字原样转）"><button id="adAddTok">添加并选用</button></div>`;
+        <div class="row">其他代币合约 <input id="adCustom" type="text" style="width:100%;max-width:100%;box-sizing:border-box" placeholder="0x… 代币合约地址（数量按名单里的数字原样转）"><button id="adAddTok">添加并选用</button></div>`;
       $('adAddTok').onclick = addCustom;
       $('adInfo').innerHTML = `日期 <b>${esc(doc.date)}</b> · ${esc(doc.snapshot || '')} · <b>${A.rows.length}</b> 个地址 · 合计 <b>${esc(doc.total)}</b> ${esc(doc.token)}`;
       $('adPreview').disabled = false; $('adSend').disabled = false; $('adCsv').disabled = false;
@@ -100,7 +100,7 @@ export function createAirdrop(d) {
         <tr><td>${esc(A.doc.date)}</td><td>${esc(A.tok.symbol)}<br><span class="mono muted">${esc(A.tok.address)}</span></td><td>${A.rows.length}（待发 ${todo}）</td><td><b>${ethers.formatUnits(total, A.tok.decimals)}</b></td><td>${ethers.formatUnits(bal, A.tok.decimals)}</td><td class="${enough ? 'ok' : 'err'}">${enough ? '足够' : '⚠ 不足'}</td></tr></table>
         <p>预估 gas 上限：<b>${ethers.formatEther(gasCost)} ${esc(chain().symbol)}</b> · 主钱包 ${ethers.formatEther(nat)} <span class="${gasOk ? 'ok' : 'err'}">${gasOk ? '够付 gas' : '⚠ gas 不足'}</span></p>
         ${A.tok.address.toLowerCase() !== String(A.doc.contract).toLowerCase() ? `<p class="err"><b>⚠ 当前代币不是名单指定的 ${esc(A.doc.token)}：</b>名单里的数量会按数字原样转成 ${esc(A.tok.symbol)}，请确认。</p>` : ''}<p class="hint">发送方：${esc(S.master.address)}${todo < A.rows.length ? ` · 本机记录里已有 ${A.rows.length - todo} 个地址发过，会自动跳过` : ''}</p>`;
-      $('adPrev').innerHTML = html; return { wei, total, html, enough, gasOk };
+      $('adPrev').innerHTML = `<div class="tablewrap" style="overflow-x:auto">${html}</div>`; return { wei, total, html, enough, gasOk };
     } catch (e) { if (!silent) alert(e.message); return null; }
   }
 
