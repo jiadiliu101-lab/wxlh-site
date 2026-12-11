@@ -2,7 +2,7 @@ import * as ethers from './vendor/ethers.min.js';
 import { createEngine } from './engine.js?v=9105e0b3';
 import { createRandSub } from './randsub.js?v=4e35bd58';
 import { createBulk } from './bulk.js?v=4fd242f8';
-import { createAirdrop } from './airdrop.js?v=b6667237';
+import { createAirdrop } from './airdrop.js?v=7e7b1d29';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

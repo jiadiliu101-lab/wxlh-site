@@ -65,17 +65,16 @@ export function createAirdrop(d) {
     const host = $('tab-transfer'); if (!host || $('adCard')) return;
     host.insertAdjacentHTML('beforeend', `<div class="card" id="adCard">
       <h3>空投名单转账（按名单逐个地址发不同数量）</h3>
-      <p class="hint">流程：<b>① 取得名单</b>（GitHub 读取 TP 看板当天名单，或手动导入文件）→ <b>② 预览</b>（逐个地址和数量）→ <b>③ 模式选「模拟」，点「模拟空投转账」</b>跑一遍 → 全部通过后 <b>④ 切「真实」再执行</b>。主钱包请先在「① 钱包导入」导入，链选 BSC。转完回 <a href="${TP_PANEL}" target="_blank" rel="noopener noreferrer">看板「空投」板块</a> 点「确认已完成」。</p>
+      <p class="hint">流程：<b>① 取得名单</b>（GitHub 读取 TP 看板当天名单，或手动导入文件）→ <b>② 预览</b>（逐个地址和数量）→ <b>③ 点「模拟空投转账」</b>跑一遍（不上链）→ 全部通过后 <b>④ 点「执行真实转账」</b>（需输入「确认」）。主钱包请先在「① 钱包导入」导入，链选 BSC。转完回 <a href="${TP_PANEL}" target="_blank" rel="noopener noreferrer">看板「空投」板块</a> 点「确认已完成」。</p>
       <div class="row"><button id="adLoad" class="primary">读取最新名单（GitHub）</button>
         <label class="btn" style="cursor:pointer">导入名单文件 <input id="adFile" type="file" accept=".csv,.json,.txt,text/csv,application/json,text/plain" hidden></label>
         <span class="muted">文件支持 CSV / TXT（每行含地址和数量）或 JSON；看板导出的「TP空投清单」可直接导入</span></div>
       <div id="adInfo" class="muted" style="margin:6px 0"></div>
       <div id="adTok"></div>
-      <div class="row"><button id="adPreview" class="primary" disabled>预览（逐地址）</button><button id="adSend" class="danger" disabled>模拟空投转账</button><button id="adCsv" disabled>导出结果 CSV</button></div>
+      <div class="row"><button id="adPreview" class="primary" disabled>预览（逐地址）</button><button id="adSim" class="primary" disabled>模拟空投转账（不上链）</button><button id="adReal" class="danger" disabled>执行真实转账（上链）</button><button id="adCsv" disabled>导出结果 CSV</button></div>
       <div id="adPrev"></div>
       <div class="tablewrap" style="max-height:420px;overflow:auto"><table id="adResult"></table></div></div>`);
-    $('adLoad').onclick = loadRemote; $('adFile').onchange = loadFile; $('adPreview').onclick = () => preview(); $('adSend').onclick = send; $('adCsv').onclick = exportCsv;
-    setInterval(() => { const b = $('adSend'); if (b) b.textContent = S.mode === 'real' ? '执行真实空投转账' : '模拟空投转账'; }, 600);
+    $('adLoad').onclick = loadRemote; $('adFile').onchange = loadFile; $('adPreview').onclick = () => preview(); $('adSim').onclick = () => send(false); $('adReal').onclick = () => send(true); $('adCsv').onclick = exportCsv;
   }
 
   function setDoc(doc, v) {
@@ -89,7 +88,7 @@ export function createAirdrop(d) {
       <div class="row">其他代币合约 <input id="adCustom" type="text" style="width:100%;max-width:100%;box-sizing:border-box" placeholder="0x… 代币合约地址（数量按名单里的数字原样转）"><button id="adAddTok">添加并选用</button></div>`;
     $('adAddTok').onclick = addCustom;
     $('adInfo').innerHTML = `${esc(doc.snapshot || '')} · 名称/日期 <b>${esc(doc.date)}</b> · <b>${A.rows.length}</b> 个地址 · 合计 <b>${esc(doc.total)}</b> ${esc(doc.token || '')}`;
-    $('adPreview').disabled = false; $('adSend').disabled = false; $('adCsv').disabled = false;
+    $('adPreview').disabled = false; $('adSim').disabled = false; $('adReal').disabled = false; $('adCsv').disabled = false;
     $('adResult').innerHTML = ''; $('adPrev').innerHTML = '';
     logLine(`已载入空投名单 ${doc.date}：${A.rows.length} 个地址，合计 ${doc.total} ${doc.token || ''}`);
   }
@@ -157,18 +156,17 @@ export function createAirdrop(d) {
     } catch (e) { if (!silent) alert(e.message); return null; }
   }
 
-  async function send() {
-    const real = S.mode === 'real';
+  async function send(real) {   // 两个独立按钮：模拟 / 真实，不再依赖顶部「模式」下拉
     const p = await preview(); if (!p) return;
     if (real) {
-      if (A.simKey !== listKey()) return alert('真实转账前必须先在「模拟」模式把这份名单、这个代币完整模拟一遍并全部通过。\n请把顶部「模式」切到模拟，点「模拟空投转账」。');
+      if (A.simKey !== listKey()) return alert('真实转账前必须先在「模拟」模式把这份名单、这个代币完整模拟一遍并全部通过。\n请先点「模拟空投转账」。');
       if (!p.enough) return alert('主钱包代币余额不足，已停止');
       if (!p.gasOk) return alert('主钱包 gas 不足，已停止');
     }
     const rules = real ? '<p class="hint">按名单顺序逐笔发送；每笔 estimateGas 加 20% 缓冲，上一笔回执成功才发下一笔。失败会立刻停下，先到区块浏览器核对，不要直接重发。成功的地址会记在本机，重复点不会重复发。</p>'
       : '<p class="hint">模拟：对每个地址做一次 estimateGas / eth_call，不会广播。余额不足的地址会显示失败。全部通过后才能进行真实转账。</p>';
-    if (!await confirmDialog(real ? '确认空投转账（真实）' : '确认空投转账（模拟）', modeHtml() + p.html + rules, { requireType: real, okText: real ? '确认广播' : '开始模拟' })) return;
-    const prov = provider(); const ctx = { wallet: S.master.connect(prov), mode: S.mode, chainId: chain().chainId, scope: {} };
+    if (!await confirmDialog(real ? '确认空投转账（真实）' : '确认空投转账（模拟）', `<p><b>${real ? '真实转账：会上链，不可撤回' : '模拟：不上链'}</b></p>` + p.html + rules, { requireType: real, okText: real ? '确认广播' : '开始模拟' })) return;
+    const prov = provider(); const ctx = { wallet: S.master.connect(prov), mode: real ? 'real' : 'sim', chainId: chain().chainId, scope: {} };
     const done = sentGet(); const rows = [];
     const render = () => $('adResult').innerHTML = '<tr><th>#</th><th>地址</th><th>数量</th><th>状态</th><th>详情</th><th>交易</th></tr>' + rows.map((r, i) => `<tr><td>${i + 1}</td><td class="addr">${esc(r.to)}</td><td>${esc(r.amt)}</td><td class="${r.cls}">${esc(r.st)}</td><td style="white-space:normal">${esc(r.detail || '')}</td><td>${r.tx ? explorerTx(r.tx) : ''}</td></tr>`).join('');
     A.last = rows; let ok = 0, fail = 0, skip = 0, stopped = false, cum = 0n;
@@ -191,7 +189,7 @@ export function createAirdrop(d) {
     if (stopped) { for (let j = rows.length; j < A.rows.length; j++) rows.push({ to: A.rows[j].address, amt: A.rows[j].amount, st: '未执行', cls: 'muted', detail: '前面失败后已停止' }); render(); }
     logLine(`空投转账${real ? '' : '模拟'}结束：成功 ${ok} · 失败 ${fail} · 跳过 ${skip} · 共 ${A.rows.length}${stopped ? '，已中途停止' : ''}`);
     if (!real) {
-      if (fail === 0 && ok === A.rows.length) { A.simKey = listKey(); alert(`模拟全部通过（${ok}/${A.rows.length}）。现在可以把模式切到「真实」，再点「执行真实空投转账」。`); }
+      if (fail === 0 && ok === A.rows.length) { A.simKey = listKey(); alert(`模拟全部通过（${ok}/${A.rows.length}）。现在可以点「执行真实转账」。`); }
       else { A.simKey = null; alert(`模拟有 ${fail} 个地址未通过，请看下表的详情；全部通过后才能真实转账。`); }
     } else if (!stopped && fail === 0) alert(`${A.doc.date} 空投全部完成。请回看板「空投」板块点「确认已完成」。`);
   }
