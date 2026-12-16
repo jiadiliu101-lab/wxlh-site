@@ -6,7 +6,11 @@ export function createRandSub(d) {
   const { ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, explorerAddr, download, inviterEligible } = d;
   const NS = 'randsub:';
   const K = { book: NS + 'book', plan: NS + 'plan' };
-  const R = { root: null, kind: '', prefix: '', funder: null, subs: new Map(), plan: null, results: {}, simOk: null, running: false, stop: false, tiers: [], cfg: null, refElig: null, dappId: 'tokenplus' };
+  const R = { root: null, kind: '', prefix: '', funder: null, subs: new Map(), plan: null, results: {}, simOk: null, running: false, stop: false, tiers: [], cfg: null, refElig: null, dappId: 'tokenplus', useMaster: false };
+  // 出资方：默认是本板块账号 /0（同时是固定推荐人）；勾选「用 ① 主钱包出资」后只把出资改成 ① 的主钱包，推荐人仍是 /0
+  const masterW = () => (typeof d.getMaster === 'function' && d.getMaster()) || null;
+  const payer = () => R.useMaster ? (masterW() ? masterW().connect(provider('bsc')) : null) : R.funder; // 勾选主钱包但未导入时返回 null，绝不悄悄换回 /0
+  const payerTag = () => (R.useMaster && masterW()) ? '① 主钱包' : '本板块 /0';
 
   const lsGet = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
@@ -118,7 +122,8 @@ export function createRandSub(d) {
     if (!R.funder) return;
     try {
       R.refElig = await inviterEligible(p, { contracts: c }, R.funder.address);
-      const fa = R.funder.address;
+      if (!payer()) { R.funderBal = null; return; }
+      const fa = payer().address;
       const [tok, bnb] = await Promise.all([
         p.call({ to: c.payToken, data: ERC.encodeFunctionData('balanceOf', [fa]) }).then(BigInt), p.getBalance(fa)]);
       R.funderBal = { tok, bnb };
@@ -133,8 +138,9 @@ export function createRandSub(d) {
     if (!R.funder) { $('rsAcct').innerHTML = '<span class="muted">未导入账号</span>'; return; }
     const c = contracts(), fb = R.funderBal;
     const ref = R.refElig ? (R.refElig.ok ? `<span class="ok">推荐人资格 ✔ ${esc(R.refElig.why)}</span>` : `<span class="err">⚠ ${esc(R.refElig.why)}</span>`) : '<span class="muted">检查中…</span>';
-    $('rsAcct').innerHTML = `<div>出资账号 = 固定推荐人：<span class="mono">${explorerAddr(R.funder.address, BSC)}</span></div>
-      <div class="hint">路径 ${esc(R.prefix)}/0 · ${esc(sym())} ${fb ? fmtU(fb.tok) : '…'} · BNB ${fb ? ethers.formatEther(fb.bnb) : '…'} · 支付代币 ${esc(short(c.payToken))}</div><div>${ref}</div>`;
+    const pay = R.useMaster ? (masterW() ? `<div>出资账号（① 主钱包）：<span class="mono">${explorerAddr(masterW().address, BSC)}</span></div>` : '<div class="err">已勾选用主钱包出资，但「① 钱包导入」里还没有导入主钱包</div>') : '';
+    $('rsAcct').innerHTML = `<div>${R.useMaster ? '固定推荐人（本板块 /0）' : '出资账号 = 固定推荐人'}：<span class="mono">${explorerAddr(R.funder.address, BSC)}</span></div>${pay}
+      <div class="hint">${R.useMaster ? '主钱包余额' : '路径 ' + esc(R.prefix) + '/0'} · ${esc(sym())} ${fb ? fmtU(fb.tok) : '…'} · BNB ${fb ? ethers.formatEther(fb.bnb) : '…'} · 支付代币 ${esc(short(c.payToken))}</div><div>${ref}</div>`;
   }
 
   // ---------- 计划 ----------
@@ -240,19 +246,21 @@ export function createRandSub(d) {
       $('rsSummary').innerHTML = '<p class="muted">已读取链上状态，开始逐个地址' + (sim ? '模拟' : '执行') + '…</p>';
       let needTok = 0n, needBnb = 0n, todo = 0;
       sl.forEach((s, i) => { const st = states[i]; if (st.bought.some(Boolean)) return; todo++; if (st.tok < s.w) needTok += s.w - st.tok; if (st.bnb < budget) needBnb += budget - st.bnb; });
-      const fb = { tok: BigInt(await p.call({ to: c.payToken, data: ERC.encodeFunctionData('balanceOf', [R.funder.address]) })), bnb: await p.getBalance(R.funder.address) };
+      if (R.useMaster && !masterW()) throw new Error('已勾选用主钱包出资，但还没有在「① 钱包导入」导入主钱包');
+      const PW = payer();
+      const fb = { tok: BigInt(await p.call({ to: c.payToken, data: ERC.encodeFunctionData('balanceOf', [PW.address]) })), bnb: await p.getBalance(PW.address) };
       R.funderBal = fb; renderAccount();
       const fundGas = BigInt(todo) * 2n * 80000n * gp * 12n / 10n;
       const tokOk = fb.tok >= needTok, bnbOk = fb.bnb >= needBnb + fundGas;
-      const pre = `<p><b>预检</b>：待认购 ${todo} 个地址 · 需转入 ${esc(sym())} <b>${fmtU(needTok)}</b>（出资账号有 ${fmtU(fb.tok)}）<span class="${tokOk ? 'ok' : 'err'}"> ${tokOk ? '足够' : '不足'}</span> · 需转入 BNB <b>${ethers.formatEther(needBnb)}</b> + 转账 gas ≈ ${ethers.formatEther(fundGas)}（有 ${ethers.formatEther(fb.bnb)}）<span class="${bnbOk ? 'ok' : 'err'}"> ${bnbOk ? '足够' : '不足'}</span><br>
+      const pre = `<p><b>预检</b>：待认购 ${todo} 个地址 · 需转入 ${esc(sym())} <b>${fmtU(needTok)}</b>（出资账号 ${payerTag()} ${esc(short(PW.address))} 有 ${fmtU(fb.tok)}）<span class="${tokOk ? 'ok' : 'err'}"> ${tokOk ? '足够' : '不足'}</span> · 需转入 BNB <b>${ethers.formatEther(needBnb)}</b> + 转账 gas ≈ ${ethers.formatEther(fundGas)}（有 ${ethers.formatEther(fb.bnb)}）<span class="${bnbOk ? 'ok' : 'err'}"> ${bnbOk ? '足够' : '不足'}</span><br>
         推荐人 ${esc(short(R.funder.address))}：<span class="${elig.ok ? 'ok' : 'err'}">${esc(elig.why)}</span> · TP 价格 ${ethers.formatUnits(price, 18)}${price === 0n ? ' <span class="warn">（为 0，认购可能失败）</span>' : ''} · 每地址 gas 预算 ${ethers.formatEther(budget)} BNB</p>`;
       $('rsPre').innerHTML = pre;
       if (!sim) {
         if (!elig.ok) throw new Error('推荐人（出资账号）尚未认购，合约会拒绝绑定，已停止。请先用该账号认购一单。');
         if (!tokOk || !bnbOk) throw new Error('出资账号余额不足，已停止');
       }
-      const fctx = { wallet: R.funder, mode, chainId: S.chains[BSC].chainId, scope: {}, nextNonce: null, onPhase: t => PG.phase(t) };
-      let fnonce = sim ? 0 : await p.getTransactionCount(R.funder.address, 'pending');
+      const fctx = { wallet: PW, mode, chainId: S.chains[BSC].chainId, scope: {}, nextNonce: null, onPhase: t => PG.phase(t) };
+      let fnonce = sim ? 0 : await p.getTransactionCount(PW.address, 'pending');
       fctx.nextNonce = async () => fnonce++;
       let order = sl.map((s, i) => i); if (pr.shuffle) order = shuffled(order, pr.seed);
       let okN = 0, skipN = 0, failN = 0;
@@ -307,27 +315,28 @@ export function createRandSub(d) {
     } catch (e) { $('rsSummary').innerHTML = `<p class="err">${esc(E.decodeErr(e))}</p>`; if (sim) R.simOk = null; if (PG) PG.end('出错停止：' + E.decodeErr(e), 'err'); }
     finally { R.running = false; updateButtons(); }
   }
-  const simSig = () => JSON.stringify({ f: R.funder && R.funder.address, o: R.plan && R.plan.orders, s: R.plan && R.plan.params.start, sh: R.plan && R.plan.params.shuffle, g: R.plan && R.plan.params.gasBnb || '' });
+  const simSig = () => JSON.stringify({ f: R.funder && R.funder.address, pay: payer() ? payer().address : '', o: R.plan && R.plan.orders, s: R.plan && R.plan.params.start, sh: R.plan && R.plan.params.shuffle, g: R.plan && R.plan.params.gasBnb || '' });
   async function execute() {
     if (!R.plan) return;
     if (R.simOk !== simSig()) return alert('请先对当前计划完成一次「模拟」（全部通过）后再执行。计划或参数改动后需要重新模拟。');
     const pr = R.plan.params;
     const ok = await confirmDialog('确认真实执行（随机认购）', `<p class="err"><b>⚠️ 将广播真实交易，不可撤销。</b></p>
-      <p>出资/推荐人：<span class="mono">${esc(R.funder.address)}</span><br>订单：<b>${R.plan.orders.length}</b> 单，合计 <b>${R.plan.sum} U</b>，种子 ${esc(pr.seed)}<br>每个子地址只认购一单；已认购的地址会自动跳过；顺序执行，失败即停止。</p>`, { requireType: true, okText: '确认执行' });
+      <p>${R.useMaster ? `出资（① 主钱包）：<span class="mono">${esc(payer().address)}</span><br>推荐人（本板块 /0）` : '出资/推荐人'}：<span class="mono">${esc(R.funder.address)}</span><br>订单：<b>${R.plan.orders.length}</b> 单，合计 <b>${R.plan.sum} U</b>，种子 ${esc(pr.seed)}<br>每个子地址只认购一单；已认购的地址会自动跳过；顺序执行，失败即停止。</p>`, { requireType: true, okText: '确认执行' });
     if (!ok) return;
     await runAll('real');
   }
   async function reclaim() {
     if (!R.plan || !R.funder) return alert('请先导入账号并生成计划');
+    if (!payer()) return alert('已勾选用主钱包出资，但还没有在「① 钱包导入」导入主钱包');
     const p = prov(); const sl = slots(); const fee = await p.getFeeData(); const gp = fee.gasPrice || 0n;
     const lines = []; let tot = 0n;
     for (const s of sl) { const b = await p.getBalance(s.address); const cost = 21000n * gp * 12n / 10n; if (b > cost * 2n) { lines.push({ s, amt: b - cost, cost }); tot += b - cost; } }
     if (!lines.length) return alert('子地址没有可回收的 BNB');
-    const ok = await confirmDialog('回收剩余 BNB', `<p>把 ${lines.length} 个子地址的剩余 BNB 转回出资账号，合计约 <b>${ethers.formatEther(tot)}</b> BNB。</p><p class="err">这是真实交易。</p>`, { requireType: true, okText: '确认回收' });
+    const ok = await confirmDialog('回收剩余 BNB', `<p>把 ${lines.length} 个子地址的剩余 BNB 转回出资账号（${payerTag()} ${esc(short(payer().address))}），合计约 <b>${ethers.formatEther(tot)}</b> BNB。</p><p class="err">这是真实交易。</p>`, { requireType: true, okText: '确认回收' });
     if (!ok) return;
     for (const l of lines) {
       let n = await p.getTransactionCount(l.s.address, 'pending');
-      const r = await E.sendOrSim({ wallet: l.s.wallet, mode: 'real', chainId: S.chains[BSC].chainId, scope: {}, nextNonce: async () => n++ }, { to: R.funder.address, value: l.amt }, `回收 ${l.s.index}`, { gasLimit: 21000n * 12n / 10n });
+      const r = await E.sendOrSim({ wallet: l.s.wallet, mode: 'real', chainId: S.chains[BSC].chainId, scope: {}, nextNonce: async () => n++ }, { to: payer().address, value: l.amt }, `回收 ${l.s.index}`, { gasLimit: 21000n * 12n / 10n });
       logLine(`回收 #${l.s.index}：${r.status} ${r.detail}`); if (r.status !== 'ok') break;
     }
   }
@@ -371,6 +380,7 @@ export function createRandSub(d) {
   function init() {
     PG = d.createProgress($('rsPlan'));
     $('rsImport').onclick = importAccount;
+    $('rsUseMaster').onchange = e => { R.useMaster = e.target.checked; R.simOk = null; R.funderBal = null; if (R.funder) { renderAccount(); loadChainInfo().then(renderAccount).catch(() => {}); } updateButtons(); };
     $('rsGen').onclick = () => generate(false); $('rsReroll').onclick = () => generate(true);
     $('rsSim').onclick = () => runAll('sim'); $('rsExec').onclick = execute; $('rsStop').onclick = () => { R.stop = true; };
     $('rsReclaim').onclick = reclaim; $('rsExport').onclick = exportCsv; $('rsDelSaved').onclick = deleteSaved;

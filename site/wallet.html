@@ -148,6 +148,20 @@
       </div>
     </div>
 
+    <div id="topupOpts">
+      <label><input type="checkbox" id="topupOn"> 执行前从 ① 主钱包补足（每个钱包只补差额，余额够就不转）</label>
+      <div class="row" id="topupRow" hidden>
+        <label>BNB（gas）补到 <input id="topupBnb" autocomplete="off" spellcheck="false" placeholder="不填 = 按当前 gas 价自动估算" size="22"></label>
+        <label>代币 <select id="topupTok">
+          <option value="" selected>默认：认购动作补到本档 USDT，其他动作不补</option>
+          <option value="payToken">USDT（按下面填的金额）</option>
+          <option value="tp">TP（按下面填的金额）</option>
+          <option value="tpes">TPES（按下面填的金额）</option>
+        </select></label>
+        <label>每个钱包补到 <input id="topupAmt" autocomplete="off" spellcheck="false" placeholder="选了币种才填" size="12"></label>
+      </div>
+      <p class="hint" id="topupHint" hidden>手动填了币种和金额就按你填的补；没填就用默认（gas 按动作要发的交易数估算，认购补到本档金额）。真实执行前必须先用「模拟」跑一次同样的设置，补足部分全部通过才允许真实执行。主钱包本身不会给自己转。</p>
+    </div>
     <div class="row">
       <label>并发数 <input id="concurrency" type="number" value="1" min="1" max="10" style="width:60px"></label>
       <button id="btnLogin" class="primary">批量签名登录（已勾选钱包）</button>
@@ -155,6 +169,7 @@
       <button id="btnRunAction" class="danger">批量执行动作</button>
     </div>
     <p class="hint">登录只是链下签名（不花 gas），获取的 token 只保存在本页内存。下单动作的链上步骤在模拟模式下只做 estimateGas；注意模拟时后一步可能依赖前一步（例如授权后才能认购），所以后续步骤出现“授权不够/未绑定”属于预期。</p>
+    <p class="hint">领取：在动作里选「批量领取…」。每个钱包先读待领数量，为 0 的自动跳过；领到的币留在各自钱包里，需要的话用「③ 归集」转回主钱包。可以先选「只读：查看待领取」看看每个钱包有多少。TPES 还没上线，上线后再加。</p>
     <div class="tablewrap"><table id="dappResult"></table></div>
   </div>
 </section>
@@ -214,6 +229,7 @@
       <label>派生路径前缀 <input id="rsPrefix" autocomplete="off" spellcheck="false" value="m/44'/60'/0'/0" size="18"></label>
       <button id="rsImport" class="primary">导入账号</button>
     </div>
+    <div class="row"><label><input type="checkbox" id="rsUseMaster"> 用 ① 导入的主钱包出资（转 U 和 gas 都从主钱包出；推荐人仍是本板块 /0）</label></div>
     <div id="rsAcct"></div>
     <div id="rsResume" class="hint"></div>
   </div>
@@ -273,6 +289,6 @@
   </div>
 </div>
 <nav class="dock" id="dock"></nav>
-<script src="/wt/notice.js?v=f558af77" integrity="sha384-+AHI9jOPaH1glypzWOITSsi5vvFNucwY+A7fp4vvKe8S3U379D6o5W4DwB2OhzNx" crossorigin="anonymous"></script><script type="module" src="/wt/app.js?v=498236a6" integrity="sha384-v0V8q5g55x/lVwC9kYdevyJU0M5jrkAFQlpNqhC+i4qaZ2NJJFFDHzgn1K9P53WO" crossorigin="anonymous"></script><script src="/wt/dock.js?v=a8e9aedd" integrity="sha384-CzYzbOYcZQArA9lgG61okxOGJZmDa6NoNLg/spgYkXyFpbCKx8gPklbU5/PZCNvA" crossorigin="anonymous"></script>
+<script src="/wt/notice.js?v=f558af77" integrity="sha384-+AHI9jOPaH1glypzWOITSsi5vvFNucwY+A7fp4vvKe8S3U379D6o5W4DwB2OhzNx" crossorigin="anonymous"></script><script type="module" src="/wt/app.js?v=94415d77" integrity="sha384-dTQUb7LbhegJyvkRpzCDAcVOEoZCe0DboeQAwr7nOF4g7iUno4byqRbcH8IBaIMC" crossorigin="anonymous"></script><script src="/wt/dock.js?v=a8e9aedd" integrity="sha384-CzYzbOYcZQArA9lgG61okxOGJZmDa6NoNLg/spgYkXyFpbCKx8gPklbU5/PZCNvA" crossorigin="anonymous"></script>
 </body>
 </html>
