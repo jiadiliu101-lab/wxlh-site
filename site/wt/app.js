@@ -96,7 +96,9 @@ function loadDapps() {
   const over = JSON.parse(localStorage.getItem(LS.dapps) || '{}');
   // 内置配置带 rev 时，只采用同一 rev 的本地覆盖（防止旧的本地配置把合约地址盖回旧版）
   const usable = d => over[d.id] && !over[d.id].__deleted && (!d.rev || over[d.id].rev === d.rev);
-  const list = S.presets.dapps.map(d => usable(d) ? { ...over[d.id], __builtin: true } : { ...d, __builtin: true });
+  // 本地保存过的配置缺少内置新增的动作（比如后来加的批量领取）时，把这些动作补进去，原有修改保留
+  const withNewActions = (o, d) => { const have = new Set((o.actions || []).map(a => a.id)); const add = (d.actions || []).filter(a => a.id && !have.has(a.id)); return add.length ? { ...o, actions: [...(o.actions || []), ...add] } : o; };
+  const list = S.presets.dapps.map(d => usable(d) ? { ...withNewActions(over[d.id], d), __builtin: true } : { ...d, __builtin: true });
   for (const [id, d] of Object.entries(over)) if (!S.presets.dapps.find(p => p.id === id) && !d.__deleted) list.push(d);
   S.dapps = list;
 }
