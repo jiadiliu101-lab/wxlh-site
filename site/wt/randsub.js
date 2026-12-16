@@ -7,10 +7,10 @@ export function createRandSub(d) {
   const NS = 'randsub:';
   const K = { book: NS + 'book', plan: NS + 'plan' };
   const R = { root: null, kind: '', prefix: '', funder: null, subs: new Map(), plan: null, results: {}, simOk: null, running: false, stop: false, tiers: [], cfg: null, refElig: null, dappId: 'tokenplus', useMaster: false };
-  // 出资方：默认是本板块账号 /0（同时是固定推荐人）；勾选「用 ① 主钱包出资」后只把出资改成 ① 的主钱包，推荐人仍是 /0
+  // 出资方：默认是本板块账号 /0（同时是固定推荐人）；勾选「用主钱包出资」后只把出资改成 ① 的主钱包，推荐人仍是 /0
   const masterW = () => (typeof d.getMaster === 'function' && d.getMaster()) || null;
   const payer = () => R.useMaster ? (masterW() ? masterW().connect(provider('bsc')) : null) : R.funder; // 勾选主钱包但未导入时返回 null，绝不悄悄换回 /0
-  const payerTag = () => (R.useMaster && masterW()) ? '① 主钱包' : '本板块 /0';
+  const payerTag = () => (R.useMaster && masterW()) ? '主钱包' : '本板块 /0';
 
   const lsGet = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} };
@@ -138,7 +138,7 @@ export function createRandSub(d) {
     if (!R.funder) { $('rsAcct').innerHTML = '<span class="muted">未导入账号</span>'; return; }
     const c = contracts(), fb = R.funderBal;
     const ref = R.refElig ? (R.refElig.ok ? `<span class="ok">推荐人资格 ✔ ${esc(R.refElig.why)}</span>` : `<span class="err">⚠ ${esc(R.refElig.why)}</span>`) : '<span class="muted">检查中…</span>';
-    const pay = R.useMaster ? (masterW() ? `<div>出资账号（① 主钱包）：<span class="mono">${explorerAddr(masterW().address, BSC)}</span></div>` : '<div class="err">已勾选用主钱包出资，但「① 钱包导入」里还没有导入主钱包</div>') : '';
+    const pay = R.useMaster ? (masterW() ? `<div>出资账号（主钱包）：<span class="mono">${explorerAddr(masterW().address, BSC)}</span></div>` : '<div class="err">已勾选用主钱包出资，但「钱包」板块里还没有导入主钱包</div>') : '';
     $('rsAcct').innerHTML = `<div>${R.useMaster ? '固定推荐人（本板块 /0）' : '出资账号 = 固定推荐人'}：<span class="mono">${explorerAddr(R.funder.address, BSC)}</span></div>${pay}
       <div class="hint">${R.useMaster ? '主钱包余额' : '路径 ' + esc(R.prefix) + '/0'} · ${esc(sym())} ${fb ? fmtU(fb.tok) : '…'} · BNB ${fb ? ethers.formatEther(fb.bnb) : '…'} · 支付代币 ${esc(short(c.payToken))}</div><div>${ref}</div>`;
   }
@@ -246,7 +246,7 @@ export function createRandSub(d) {
       $('rsSummary').innerHTML = '<p class="muted">已读取链上状态，开始逐个地址' + (sim ? '模拟' : '执行') + '…</p>';
       let needTok = 0n, needBnb = 0n, todo = 0;
       sl.forEach((s, i) => { const st = states[i]; if (st.bought.some(Boolean)) return; todo++; if (st.tok < s.w) needTok += s.w - st.tok; if (st.bnb < budget) needBnb += budget - st.bnb; });
-      if (R.useMaster && !masterW()) throw new Error('已勾选用主钱包出资，但还没有在「① 钱包导入」导入主钱包');
+      if (R.useMaster && !masterW()) throw new Error('已勾选用主钱包出资，但还没有在「钱包」板块导入主钱包');
       const PW = payer();
       const fb = { tok: BigInt(await p.call({ to: c.payToken, data: ERC.encodeFunctionData('balanceOf', [PW.address]) })), bnb: await p.getBalance(PW.address) };
       R.funderBal = fb; renderAccount();
@@ -321,13 +321,13 @@ export function createRandSub(d) {
     if (R.simOk !== simSig()) return alert('请先对当前计划完成一次「模拟」（全部通过）后再执行。计划或参数改动后需要重新模拟。');
     const pr = R.plan.params;
     const ok = await confirmDialog('确认真实执行（随机认购）', `<p class="err"><b>⚠️ 将广播真实交易，不可撤销。</b></p>
-      <p>${R.useMaster ? `出资（① 主钱包）：<span class="mono">${esc(payer().address)}</span><br>推荐人（本板块 /0）` : '出资/推荐人'}：<span class="mono">${esc(R.funder.address)}</span><br>订单：<b>${R.plan.orders.length}</b> 单，合计 <b>${R.plan.sum} U</b>，种子 ${esc(pr.seed)}<br>每个子地址只认购一单；已认购的地址会自动跳过；顺序执行，失败即停止。</p>`, { requireType: true, okText: '确认执行' });
+      <p>${R.useMaster ? `出资（主钱包）：<span class="mono">${esc(payer().address)}</span><br>推荐人（本板块 /0）` : '出资/推荐人'}：<span class="mono">${esc(R.funder.address)}</span><br>订单：<b>${R.plan.orders.length}</b> 单，合计 <b>${R.plan.sum} U</b>，种子 ${esc(pr.seed)}<br>每个子地址只认购一单；已认购的地址会自动跳过；顺序执行，失败即停止。</p>`, { requireType: true, okText: '确认执行' });
     if (!ok) return;
     await runAll('real');
   }
   async function reclaim() {
     if (!R.plan || !R.funder) return alert('请先导入账号并生成计划');
-    if (!payer()) return alert('已勾选用主钱包出资，但还没有在「① 钱包导入」导入主钱包');
+    if (!payer()) return alert('已勾选用主钱包出资，但还没有在「钱包」板块导入主钱包');
     const p = prov(); const sl = slots(); const fee = await p.getFeeData(); const gp = fee.gasPrice || 0n;
     const lines = []; let tot = 0n;
     for (const s of sl) { const b = await p.getBalance(s.address); const cost = 21000n * gp * 12n / 10n; if (b > cost * 2n) { lines.push({ s, amt: b - cost, cost }); tot += b - cost; } }

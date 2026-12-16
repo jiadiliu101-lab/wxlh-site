@@ -6,10 +6,10 @@ export function createBulk(d) {
   const { ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, explorerAddr, download, inviterEligible } = d;
   const NS = 'bulk:';
   const K = { cfg: NS + 'cfg', plan: NS + 'plan', reg: NS + 'reg' };
-  // 出资方：默认是本板块导入账号的 /0；勾选「用 ① 主钱包出资」后改用 ① 导入的主钱包（推荐人仍是本板块 /0）
+  // 出资方：默认是本板块导入账号的 /0；勾选「用主钱包出资」后改用 ① 导入的主钱包（推荐人仍是本板块 /0）
   const masterW = () => (typeof d.getMaster === 'function' && d.getMaster()) || null;
   const payer = () => B.useMaster ? (masterW() ? masterW().connect(provider('bsc')) : null) : B.funder; // 勾选主钱包但未导入时返回 null，绝不悄悄换回 /0
-  const payerTag = () => (B.useMaster && masterW()) ? '① 主钱包' : '本板块 /0';
+  const payerTag = () => (B.useMaster && masterW()) ? '主钱包' : '本板块 /0';
   const BSC = 'bsc';
   const B = { root: null, prefix: '', funder: null, useMaster: false, subs: new Map(), plan: null, results: {}, simOk: null, running: false, stop: false, chain: null };
   const lsGet = k => { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch { return null; } };
@@ -76,7 +76,7 @@ export function createBulk(d) {
     所有金额、间隔、笔数都由你手动填写；先「生成计划」看时间表和合计，再「模拟」，模拟通过后才能「执行（真实）」并输入「确认」。真实执行时本页要一直开着（按计划时间逐笔等待）。</p>
     <textarea id="bkSecret" rows="2" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-gramm="false" data-lpignore="true" placeholder="助记词（12/24 词）或 xprv。账号 = 路径 /0；不接受单个私钥"></textarea>
     <div class="row"><label>派生路径前缀 <input id="bkPrefix" value="m/44'/60'/0'/0" size="18" autocomplete="off" spellcheck="false"></label><button id="bkImport" class="primary">导入账号</button></div>
-    <div class="row"><label><input type="checkbox" id="bkUseMaster"> 用 ① 导入的主钱包出资（转 U / TP / TPES / gas 都从主钱包出；推荐人仍是本板块 /0）</label></div>
+    <div class="row"><label><input type="checkbox" id="bkUseMaster"> 用「钱包」板块的主钱包出资（转 U / TP / TPES / gas 都从主钱包出；推荐人仍是本板块 /0）</label></div>
     <div id="bkAcct"><span class="muted">未导入账号</span></div>
     <div id="bkChain" class="hint"></div>
   </div>
@@ -361,7 +361,7 @@ export function createBulk(d) {
   }
   async function renderAcct() {
     if (!B.funder) { $('bkAcct').innerHTML = '<span class="muted">未导入账号</span>'; return; }
-    if (B.useMaster && !masterW()) { $('bkAcct').innerHTML = '<span class="err">已勾选用主钱包出资，但「① 钱包导入」里还没有导入主钱包</span>'; return; }
+    if (B.useMaster && !masterW()) { $('bkAcct').innerHTML = '<span class="err">已勾选用主钱包出资，但「钱包」板块里还没有导入主钱包</span>'; return; }
     const p = prov(), c = C(), a = payer().address;
     const inv = B.useMaster ? `<div class="hint">推荐人（本板块 /0）：<span class="mono">${esc(B.funder.address)}</span></div>` : '';
     $('bkAcct').innerHTML = `出资账号（${payerTag()}）：<span class="mono">${explorerAddr(a, BSC)}</span> <span class="muted">读取余额…</span>${inv}`;
@@ -517,7 +517,7 @@ export function createBulk(d) {
       const bound0 = await boundMap(regIdxs); B.bound = bound0; const regDone = regIdxs.filter(ix => bound0[ix]).length;
       const budgets = {}; for (const i of idxs) budgets[i] = await gasBudget(p, txCount(P.acts, i, bound0));
       if (pr.fund) for (const a of P.acts.filter(x => x.flow === 'fund')) { need.usdt += toW(a.need.usdt.toFixed(6)); need.tp += toW(a.need.tp.toFixed(6)); need.tpes += toW(a.need.tpes.toFixed(6)); need.bnb += budgets[a.index] + 4n * 70000n * gp; }
-      if (B.useMaster && !masterW()) throw new Error('已勾选用主钱包出资，但还没有在「① 钱包导入」导入主钱包');
+      if (B.useMaster && !masterW()) throw new Error('已勾选用主钱包出资，但还没有在「钱包」板块导入主钱包');
       const PA = payer().address;
       const fb = { usdt: await bal(c.payToken, PA), tp: await bal(c.tp, PA), tpes: await bal(c.tpes, PA), bnb: await p.getBalance(PA) };
       const okU = fb.usdt >= need.usdt, okTp = fb.tp >= need.tp, okTpes = fb.tpes >= need.tpes, okB = fb.bnb >= need.bnb;
@@ -696,7 +696,7 @@ export function createBulk(d) {
       logLine(`注册计划：自动挑出 ${rows.length} 个未注册子地址（序号 ${q.idx[0]}–${q.idx[q.idx.length - 1]}）`);
     } catch (e) { $('bkRegSummary').innerHTML = `<p class="err">生成失败：${esc(e.message)}</p>`; alert(e.message); }
   }
-  const sweepDest = q => q.sweepTo || (B.funder ? (payer() ? payer().address : '主钱包（还没在 ① 导入）') : '出资账号（导入后显示）');
+  const sweepDest = q => q.sweepTo || (B.funder ? (payer() ? payer().address : '主钱包（还没在「钱包」板块导入）') : '出资账号（导入后显示）');
   function renderReg() {
     const el = $('bkRegPlan'); if (!el) return;
     if (!RG.plan) { el.innerHTML = ''; $('bkRegSummary').innerHTML = ''; return; }
@@ -773,7 +773,7 @@ export function createBulk(d) {
       const todo = rows.filter((x, i) => !states[i]).length;
       const needB = q.fund ? toW(String(q.fundBnb)) * BigInt(todo) + BigInt(todo) * 70000n * gp : 0n, needU = 0n;
       const perAddrGas = (130000n + (q.sweep ? 2n * 70000n : 0n)) * gp; // 绑定 + 归集两笔的大致 gas
-      if (B.useMaster && !masterW()) throw new Error('已勾选用主钱包出资，但还没有在「① 钱包导入」导入主钱包');
+      if (B.useMaster && !masterW()) throw new Error('已勾选用主钱包出资，但还没有在「钱包」板块导入主钱包');
       const PA = payer().address;
       const fbB = await p.getBalance(PA), fbU = await bal(c.payToken, PA);
       let elig; try { elig = await inviterEligible(p, { contracts: c }, root); } catch (e) { elig = { ok: false, why: E.decodeErr(e) }; }

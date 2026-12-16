@@ -66,7 +66,7 @@ export function createAirdrop(d) {
     const host = $('tab-transfer'); if (!host || $('adCard')) return;
     host.insertAdjacentHTML('beforeend', `<div class="card" id="adCard">
       <h3>空投名单转账（按名单逐个地址发不同数量）</h3>
-      <p class="hint">流程：<b>① 取得名单</b>（GitHub 读取 TP 看板当天名单，或手动导入文件）→ <b>② 预览</b>（逐个地址和数量）→ <b>③ 点「模拟空投转账」</b>跑一遍（不上链）→ 全部通过后 <b>④ 点「执行真实转账」</b>（需输入「确认」）。主钱包请先在「① 钱包导入」导入，链选 BSC。转完回 <a href="${TP_PANEL}" target="_blank" rel="noopener noreferrer">看板「空投」板块</a> 点「确认已完成」。</p>
+      <p class="hint">流程：<b>① 取得名单</b>（GitHub 读取 TP 看板当天名单，或手动导入文件）→ <b>② 预览</b>（逐个地址和数量）→ <b>③ 点「模拟空投转账」</b>跑一遍（不上链）→ 全部通过后 <b>④ 点「执行真实转账」</b>（需输入「确认」）。主钱包请先在「钱包」板块导入，链选 BSC。转完回 <a href="${TP_PANEL}" target="_blank" rel="noopener noreferrer">看板「空投」板块</a> 点「确认已完成」。</p>
       <div class="row"><button id="adLoad" class="primary">读取最新名单（GitHub）</button>
         <label class="btn" style="cursor:pointer">导入名单文件 <input id="adFile" type="file" accept=".csv,.json,.txt,text/csv,application/json,text/plain" hidden></label>
         <span class="muted">文件支持 CSV / TXT（每行含地址和数量）或 JSON；看板导出的「TP空投清单」可直接导入</span></div>
@@ -126,7 +126,7 @@ export function createAirdrop(d) {
 
   async function plan() {
     if (!A.doc) throw new Error('请先取得名单（读取 GitHub 或导入文件）');
-    if (!S.master) throw new Error('请先在「① 钱包导入」导入主钱包');
+    if (!S.master) throw new Error('请先在「钱包」板块导入主钱包');
     if (Number(chain().chainId) !== 56) throw new Error('空投转账只支持 BSC 链，请在顶部把链切到 BSC');
     const addr = $('adTokSel').value; if (!ethers.isAddress(addr)) throw new Error('请先选择代币（或填合约地址并「添加并选用」）');
     const m = await meta(addr);
