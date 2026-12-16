@@ -541,6 +541,206 @@
      ]
     },
     {
+     "id": "claimAll",
+     "name": "批量领取：USDT + 认购 TP + 赠送 TP（为 0 的自动跳过）",
+     "steps": [
+      {
+       "type": "read",
+       "label": "待领 USDT pendingUSDT（wei）",
+       "to": "{c.subscription}",
+       "abi": "function pendingUSDT(address) view returns (uint256)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "pU"
+      },
+      {
+       "type": "call",
+       "label": "领取 USDT claimUSDT()",
+       "skipIf": {
+        "var": "pU",
+        "eq": "0"
+       },
+       "to": "{c.subscription}",
+       "abi": "function claimUSDT()",
+       "args": []
+      },
+      {
+       "type": "read",
+       "label": "待领认购 TP pendingTP（wei）",
+       "to": "{c.subscription}",
+       "abi": "function pendingTP(address) view returns (uint256)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "pT"
+      },
+      {
+       "type": "call",
+       "label": "领取认购释放的 TP claimSubscription()",
+       "skipIf": {
+        "var": "pT",
+        "eq": "0"
+       },
+       "to": "{c.subscription}",
+       "abi": "function claimSubscription()",
+       "args": []
+      },
+      {
+       "type": "read",
+       "label": "待领赠送 TP giftAccount[0]（wei，已释放未领）",
+       "to": "{c.binding}",
+       "abi": "function giftAccount(address) view returns (uint256,uint256)",
+       "args": [
+        "{wallet}"
+       ],
+       "pick": "0",
+       "saveAs": "pG"
+      },
+      {
+       "type": "call",
+       "label": "领取赠送 TP claimGift()",
+       "skipIf": {
+        "var": "pG",
+        "eq": "0"
+       },
+       "to": "{c.binding}",
+       "abi": "function claimGift()",
+       "args": []
+      }
+     ]
+    },
+    {
+     "id": "claimUSDT",
+     "name": "批量领取 USDT",
+     "steps": [
+      {
+       "type": "read",
+       "label": "待领 USDT pendingUSDT（wei）",
+       "to": "{c.subscription}",
+       "abi": "function pendingUSDT(address) view returns (uint256)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "pU"
+      },
+      {
+       "type": "call",
+       "label": "领取 USDT claimUSDT()",
+       "skipIf": {
+        "var": "pU",
+        "eq": "0"
+       },
+       "to": "{c.subscription}",
+       "abi": "function claimUSDT()",
+       "args": []
+      }
+     ]
+    },
+    {
+     "id": "claimTP",
+     "name": "批量领取认购释放的 TP",
+     "steps": [
+      {
+       "type": "read",
+       "label": "待领认购 TP pendingTP（wei）",
+       "to": "{c.subscription}",
+       "abi": "function pendingTP(address) view returns (uint256)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "pT"
+      },
+      {
+       "type": "call",
+       "label": "领取认购释放的 TP claimSubscription()",
+       "skipIf": {
+        "var": "pT",
+        "eq": "0"
+       },
+       "to": "{c.subscription}",
+       "abi": "function claimSubscription()",
+       "args": []
+      }
+     ]
+    },
+    {
+     "id": "claimGift",
+     "name": "批量领取赠送 TP",
+     "steps": [
+      {
+       "type": "read",
+       "label": "待领赠送 TP giftAccount[0]（wei，已释放未领）",
+       "to": "{c.binding}",
+       "abi": "function giftAccount(address) view returns (uint256,uint256)",
+       "args": [
+        "{wallet}"
+       ],
+       "pick": "0",
+       "saveAs": "pG"
+      },
+      {
+       "type": "call",
+       "label": "领取赠送 TP claimGift()",
+       "skipIf": {
+        "var": "pG",
+        "eq": "0"
+       },
+       "to": "{c.binding}",
+       "abi": "function claimGift()",
+       "args": []
+      }
+     ]
+    },
+    {
+     "id": "pendingView",
+     "name": "只读：查看待领取（USDT / TP / 赠送 TP）",
+     "steps": [
+      {
+       "type": "read",
+       "label": "待领 USDT pendingUSDT（wei）",
+       "to": "{c.subscription}",
+       "abi": "function pendingUSDT(address) view returns (uint256)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "pU"
+      },
+      {
+       "type": "read",
+       "label": "待领认购 TP pendingTP（wei）",
+       "to": "{c.subscription}",
+       "abi": "function pendingTP(address) view returns (uint256)",
+       "args": [
+        "{wallet}"
+       ],
+       "saveAs": "pT"
+      },
+      {
+       "type": "read",
+       "label": "待领赠送 TP giftAccount[0]（wei，已释放未领）",
+       "to": "{c.binding}",
+       "abi": "function giftAccount(address) view returns (uint256,uint256)",
+       "args": [
+        "{wallet}"
+       ],
+       "pick": "0",
+       "saveAs": "pG"
+      },
+      {
+       "type": "read",
+       "label": "赠送 TP 尚未释放 giftAccount[1]（wei）",
+       "to": "{c.binding}",
+       "abi": "function giftAccount(address) view returns (uint256,uint256)",
+       "args": [
+        "{wallet}"
+       ],
+       "pick": "1",
+       "saveAs": "pGlock"
+      }
+     ]
+    },
+    {
      "id": "status",
      "name": "只读：查看认购状态",
      "steps": [
