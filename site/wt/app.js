@@ -260,7 +260,8 @@ async function meta(addr) {
 function renderTokens() {
   const toks = chainTokens();
   $('tokenChecks').innerHTML = `<label><input type="checkbox" data-tok="native" ${S.tokensOn.has('native') ? 'checked' : ''}> ${esc(chain().symbol)}</label> ` +
-    toks.map(t => `<label title="${t.address}"><input type="checkbox" data-tok="${t.address.toLowerCase()}" ${S.tokensOn.has(t.address.toLowerCase()) ? 'checked' : ''}> ${esc(t.symbol)}</label>`).join(' ');
+    toks.map(t => `<label title="${t.address}"><input type="checkbox" data-tok="${t.address.toLowerCase()}" ${S.tokensOn.has(t.address.toLowerCase()) ? 'checked' : ''}> ${esc(t.symbol)}</label>${delTokBtn(t)}`).join(' ');
+  bindTokDel($('tokenChecks'));
   $('tokenChecks').querySelectorAll('input').forEach(i => i.onchange = () => { i.checked ? S.tokensOn.add(i.dataset.tok) : S.tokensOn.delete(i.dataset.tok); renderWalletTable(); renderTransferTokens(); });
   renderTransferTokens(); renderWalletTable();
 }
@@ -275,6 +276,19 @@ async function addToken() {
     S.tokensOn.add(a.toLowerCase()); $('customToken').value = ''; renderTokens(); logLine(`已添加代币 ${m.symbol} (${m.decimals} 位小数)`);
   } catch (e) { alert('读取代币信息失败：' + E.decodeErr(e)); }
 }
+function customTokens() { return JSON.parse(localStorage.getItem(LS.tokens + S.chainKey) || '[]'); }
+function isCustomToken(addr) { const a = String(addr || '').toLowerCase(); return !!a && customTokens().some(t => t.address.toLowerCase() === a); }
+async function removeToken(addr) {
+  const a = String(addr || '').toLowerCase();
+  const t = customTokens().find(x => x.address.toLowerCase() === a);
+  if (!t) return;
+  const ok = await confirmDialog('删除自己添加的代币', `<p>从列表里删除 <b>${esc(t.symbol)}</b>（<span class="mono">${esc(t.address)}</span>）？</p><p class="muted">只删除本浏览器里保存的这条代币，不影响链上资产；以后需要可以再添加。</p>`, { okText: '删除' });
+  if (!ok) return;
+  localStorage.setItem(LS.tokens + S.chainKey, JSON.stringify(customTokens().filter(x => x.address.toLowerCase() !== a)));
+  S.tokensOn.delete(a); renderTokens(); logLine(`已删除代币 ${t.symbol}`);
+}
+const delTokBtn = t => isCustomToken(t.address) ? ` <button type="button" class="tokdel" data-del="${esc(t.address)}" title="删除这个自己添加的代币">删除</button>` : '';
+function bindTokDel(root) { root.querySelectorAll('button.tokdel').forEach(b => b.onclick = e => { e.preventDefault(); e.stopPropagation(); removeToken(b.dataset.del); }); }
 function activeTokens() { return chainTokens().filter(t => S.tokensOn.has(t.address.toLowerCase())); }
 async function refreshBalances() {
   touch();
@@ -312,7 +326,8 @@ function renderTransferTokens() {
   const toks = [{ key: 'native', symbol: chain().symbol }, ...chainTokens().map(t => ({ key: t.address.toLowerCase(), symbol: t.symbol, address: t.address }))];
   const prev = {}; $('transferTokens').querySelectorAll('.tokrow').forEach(r => prev[r.dataset.key] = { on: r.querySelector('input[type=checkbox]').checked, amt: r.querySelector('input[type=text]').value });
   $('transferTokens').innerHTML = toks.map(t => `<div class="tokrow" data-key="${t.key}"><label style="min-width:140px"><input type="checkbox" ${prev[t.key]?.on ? 'checked' : ''}> ${esc(t.symbol)}</label>
-    每个子钱包 <input type="text" size="12" placeholder="数量" value="${esc(prev[t.key]?.amt || '')}"> <span class="muted mono">${t.address ? short(t.address) : '原生币'}</span></div>`).join('');
+    每个子钱包 <input type="text" size="12" placeholder="数量" value="${esc(prev[t.key]?.amt || '')}"> <span class="muted mono">${t.address ? short(t.address) : '原生币'}</span>${t.address ? delTokBtn(t) : ''}</div>`).join('');
+  bindTokDel($('transferTokens'));
 }
 function transferPlan() {
   if (!S.master) throw new Error('请先导入主钱包');
