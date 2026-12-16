@@ -85,3 +85,5 @@ button.danger{font-weight:600}
   .var label{min-width:0;display:block}
   .modalbox{width:100%;max-height:90vh;border-radius:18px;padding:14px}
 }
+[hidden]{display:none!important}
+.pill:empty{display:none}
