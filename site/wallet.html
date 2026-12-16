@@ -164,7 +164,7 @@
     <div class="row">
       <label>并发数 <input id="concurrency" type="number" value="1" min="1" max="10" style="width:60px"></label>
       <button id="btnLogin" class="primary">批量签名登录（已勾选钱包）</button>
-      <select id="actionSel"></select>
+      <label>要做的动作（认购 / 领取 / 查看） <select id="actionSel"></select></label>
       <button id="btnRunAction" class="danger">批量执行动作</button>
     </div>
     <p class="hint">登录只是链下签名（不花 gas），获取的 token 只保存在本页内存。下单动作的链上步骤在模拟模式下只做 estimateGas；注意模拟时后一步可能依赖前一步（例如授权后才能认购），所以后续步骤出现“授权不够/未绑定”属于预期。</p>
