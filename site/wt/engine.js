@@ -195,10 +195,14 @@ export function createEngine(ethers, io = {}) {
   async function sendOrSim(ctx, tx, label, _opts = {}) {
     const { wallet, mode } = ctx;
     const provider = wallet.provider;
+    // 只用于页面显示进度（ctx.onPhase 可选）；出错也不影响发送
+    const phase = t => { try { if (typeof ctx.onPhase === 'function') ctx.onPhase(t, label); } catch {} };
+    phase('估算 gas…');
     const q = await quoteTx(provider, wallet.address, tx, ctx.chainId);
     if (!q.ok) return { status: mode === 'sim' ? 'sim-fail' : 'fail', detail: q.error };
     const value = BigInt(tx.value || 0n);
     let bal;
+    phase('检查余额…');
     try { bal = await provider.getBalance(wallet.address); }
     catch (e) { return { status: mode === 'sim' ? 'sim-fail' : 'fail', detail: '读取 BNB 余额失败：' + decodeErr(e) }; }
     // 模拟时，前面的「入金」并没有真的转过来：按调用方给的「入金后余额」计算（只影响模拟，真实执行照常查链上余额）
@@ -211,6 +215,7 @@ export function createEngine(ethers, io = {}) {
     if (mode === 'sim') return { status: 'ok', detail: '模拟通过，' + feeNote };
     if (mode !== 'real') throw new Error('未知模式');
     let nonce;
+    phase('读取 nonce…');
     try { nonce = await provider.getTransactionCount(wallet.address, 'pending'); }
     catch (e) { return { status: 'fail', detail: '读取 nonce 失败：' + decodeErr(e) }; }
     const req = { ...tx, nonce, gasLimit: q.gasLimit, chainId: ctx.chainId };
@@ -219,13 +224,15 @@ export function createEngine(ethers, io = {}) {
       req.maxPriorityFeePerGas = q.fee.maxPriorityFeePerGas ?? q.fee.maxFeePerGas;
     } else req.gasPrice = q.gasPrice;
     let sent;
+    phase('签名并广播…');
     try { sent = await wallet.sendTransaction(req); }
     catch (e) { return { status: 'fail', detail: '广播失败：' + decodeErr(e) }; }
     log(`[${wallet.address}] ${label} 已广播 ${sent.hash}`);
     if (ctx.scope) ctx.scope.lastTx = sent.hash;
     let rc = null;
+    phase('已广播，等待上链确认…');
     try { rc = await sent.wait(1, 180000); }
-    catch (e) { rc = await pollReceipt(provider, sent.hash, 60000); }
+    catch (e) { phase('还没确认，继续查询回执…'); rc = await pollReceipt(provider, sent.hash, 60000); }
     if (!rc) return { status: 'fail', pending: true, tx: sent.hash, detail: `等待确认超时（已广播，可能仍在打包，请先到区块浏览器核对，勿立刻重发）：${sent.hash}` };
     if (rc.status !== 1) {
       const why = await revertReason(provider, wallet.address, tx, rc.blockNumber);

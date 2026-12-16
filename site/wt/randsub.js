@@ -2,6 +2,7 @@
 // 子地址由同一助记词按序号派生，每个子地址只认购一单（10/50/…U，档位金额从链上读取）。
 // 助记词/私钥只在内存；本板块只把公钥地址、计划参数、交易哈希存在 localStorage 的 randsub: 命名空间。
 export function createRandSub(d) {
+  let PG = null;
   const { ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, explorerAddr, download, inviterEligible } = d;
   const NS = 'randsub:';
   const K = { book: NS + 'book', plan: NS + 'plan' };
@@ -186,13 +187,14 @@ export function createRandSub(d) {
       rows = R.plan.orders.map((tid, k) => `<tr><td>${pr.start + k}</td><td class="muted">导入账号后显示</td><td>${(R.plan.params.tiers.find(t => t.id === tid) || {}).u} U</td><td>—</td><td></td></tr>`).join('');
     }
     const counts = {}; R.plan.orders.forEach(id => { const u = (pr.tiers.find(t => t.id === id) || {}).u; counts[u] = (counts[u] || 0) + 1; });
-    el.innerHTML = `<p>种子 <span class="mono">${esc(pr.seed)}</span> · ${R.plan.orders.length} 单 · 合计 <b>${R.plan.sum}</b> U${R.plan.leftover ? ` · 剩余 <b class="warn">${R.plan.leftover}</b> U 未分配` : ' · 刚好凑满'} · ${Object.entries(counts).map(([u, n]) => `${u}U×${n}`).join('，')}</p>
-      <div class="tablewrap" style="max-height:340px"><table><tr><th>序号</th><th>地址</th><th>档位</th><th>状态</th><th>交易</th></tr>${rows}</table></div>`;
+    const paint = html => PG ? PG.render(el, () => { el.innerHTML = html; }) : (el.innerHTML = html);
+    paint(`<p>种子 <span class="mono">${esc(pr.seed)}</span> · ${R.plan.orders.length} 单 · 合计 <b>${R.plan.sum}</b> U${R.plan.leftover ? ` · 剩余 <b class="warn">${R.plan.leftover}</b> U 未分配` : ' · 刚好凑满'} · ${Object.entries(counts).map(([u, n]) => `${u}U×${n}`).join('，')}</p>
+      <div class="tablewrap" style="max-height:340px"><table><tr><th>序号</th><th>地址</th><th>档位</th><th>状态</th><th>交易</th></tr>${rows}</table></div>`);
   }
   function rowHtml(s, r) {
     const tx = Object.entries(r.txs || {}).map(([k, h]) => `${k}:${explorerTx(h, BSC)}`).join(' ');
     const cls = r.status === 'done' ? 'ok' : r.status === 'failed' ? 'err' : r.status === 'skip' ? 'muted' : r.status === 'simok' ? 'ok' : 'warn';
-    return `<tr><td>${s.index}</td><td class="addr">${explorerAddr(s.address, BSC)}</td><td>${s.u} U</td><td class="${cls}" style="white-space:normal">${esc(r.text || '待处理')}</td><td style="white-space:normal">${tx}</td></tr>`;
+    return `<tr${r.status === 'running' ? ' class="cur"' : ''}><td>${s.index}</td><td class="addr">${explorerAddr(s.address, BSC)}</td><td>${s.u} U</td><td class="${cls}" style="white-space:normal">${esc(r.text || '待处理')}</td><td style="white-space:normal">${tx}</td></tr>`;
   }
   function setRes(s, patch) { const k = s.address.toLowerCase(); const { tx, ...rest } = patch; const r = R.results[k] = Object.assign({ txs: {} }, R.results[k], rest); if (tx) Object.assign(r.txs, tx); renderPlan(); }
 
@@ -249,21 +251,23 @@ export function createRandSub(d) {
         if (!elig.ok) throw new Error('推荐人（出资账号）尚未认购，合约会拒绝绑定，已停止。请先用该账号认购一单。');
         if (!tokOk || !bnbOk) throw new Error('出资账号余额不足，已停止');
       }
-      const fctx = { wallet: R.funder, mode, chainId: S.chains[BSC].chainId, scope: {}, nextNonce: null };
+      const fctx = { wallet: R.funder, mode, chainId: S.chains[BSC].chainId, scope: {}, nextNonce: null, onPhase: t => PG.phase(t) };
       let fnonce = sim ? 0 : await p.getTransactionCount(R.funder.address, 'pending');
       fctx.nextNonce = async () => fnonce++;
       let order = sl.map((s, i) => i); if (pr.shuffle) order = shuffled(order, pr.seed);
       let okN = 0, skipN = 0, failN = 0;
+      PG.start(order.length, sim ? '模拟中' : '执行中');
       for (let oi = 0; oi < order.length; oi++) {
         if (R.stop) { log.push('已手动停止'); break; }
         const i = order[oi], s = sl[i], st = states[i];
+        PG.count({ ok: okN, skip: skipN, fail: failN }); PG.at(oi + 1, `序号 ${s.index} ${short(s.address)} 认购 ${s.u} U`);
         const prev = R.results[s.address.toLowerCase()] || {};
         if (st.bought.some(Boolean)) {
           const which = st.bought.map((b, k) => b ? k + 1 : 0).filter(Boolean);
           setRes(s, { status: 'skip', text: `已认购第${which.join('/')}档，跳过（一个地址只能认购一单）` }); skipN++; continue;
         }
         setRes(s, { status: 'running', text: sim ? '模拟中…' : '执行中…' });
-        const sctx = { wallet: s.wallet, mode, chainId: S.chains[BSC].chainId, scope: {}, nextNonce: null };
+        const sctx = { wallet: s.wallet, mode, chainId: S.chains[BSC].chainId, scope: {}, nextNonce: null, onPhase: t => PG.phase(t) };
         let sn = sim ? 0 : await p.getTransactionCount(s.address, 'pending'); sctx.nextNonce = async () => sn++;
         const notes = [];
         try {
@@ -292,13 +296,15 @@ export function createRandSub(d) {
           if (!sim) { log.push('真实执行中出错，已停止：' + E.decodeErr(e)); break; }
         }
         persist();
-        if (!sim && oi < order.length - 1) { const lo = Number($('rsDelayMin').value) || 0, hi = Math.max(lo, Number($('rsDelayMax').value) || 0); if (hi > 0) await sleep((lo + Math.random() * (hi - lo)) * 1000); }
+        if (!sim && oi < order.length - 1) { const lo = Number($('rsDelayMin').value) || 0, hi = Math.max(lo, Number($('rsDelayMax').value) || 0); if (hi > 0) { const ms = (lo + Math.random() * (hi - lo)) * 1000; PG.phase(`按设定随机间隔等待约 ${Math.round(ms / 1000)} 秒`); await sleep(ms); } }
       }
+      PG.count({ ok: okN, skip: skipN, fail: failN });
+      PG.end(`成功 ${okN} · 跳过 ${skipN} · 失败 ${failN}${log.length ? ' · ' + log.join('；') : ''}`, failN ? 'err' : 'ok');
       const done = failN === 0 && !R.stop && (!sim || (tokOk && bnbOk && elig.ok));
       if (sim) { R.simOk = done ? simSig() : null; }
       $('rsSummary').innerHTML = `<p class="${failN ? 'err' : 'ok'}">${sim ? '模拟' : '执行'}完成：成功 ${okN} · 跳过 ${skipN} · 失败 ${failN}${log.length ? ' · ' + esc(log.join('；')) : ''}${sim && done ? '。可以点「执行（真实）」。' : ''}${sim && !done && failN === 0 ? '。预检未通过（余额不足或推荐人未认购），不能执行。' : ''}</p>`;
       logLine(`随机认购${sim ? '模拟' : '执行'}：成功 ${okN} 跳过 ${skipN} 失败 ${failN}`);
-    } catch (e) { $('rsSummary').innerHTML = `<p class="err">${esc(E.decodeErr(e))}</p>`; if (sim) R.simOk = null; }
+    } catch (e) { $('rsSummary').innerHTML = `<p class="err">${esc(E.decodeErr(e))}</p>`; if (sim) R.simOk = null; if (PG) PG.end('出错停止：' + E.decodeErr(e), 'err'); }
     finally { R.running = false; updateButtons(); }
   }
   const simSig = () => JSON.stringify({ f: R.funder && R.funder.address, o: R.plan && R.plan.orders, s: R.plan && R.plan.params.start, sh: R.plan && R.plan.params.shuffle, g: R.plan && R.plan.params.gasBnb || '' });
@@ -363,6 +369,7 @@ export function createRandSub(d) {
     try { renderAccount(); updateButtons(); } catch {}
   }
   function init() {
+    PG = d.createProgress($('rsPlan'));
     $('rsImport').onclick = importAccount;
     $('rsGen').onclick = () => generate(false); $('rsReroll').onclick = () => generate(true);
     $('rsSim').onclick = () => runAll('sim'); $('rsExec').onclick = execute; $('rsStop').onclick = () => { R.stop = true; };

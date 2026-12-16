@@ -405,6 +405,8 @@ export function createBulk(d) {
     if (a.flow === 'fill') return `卖 ${p.flows.fill.token} 给求购单（约 ${a.u} U）`;
     return '';
   }
+  let PG = null, PGR = null;
+  const paintIn = (pg, el, html) => { if (pg) pg.render(el, () => { el.innerHTML = html; }); else el.innerHTML = html; };
   function renderPlan() {
     const el = $('bkPlan'); if (!B.plan) { el.innerHTML = ''; $('bkSummary').innerHTML = ''; return; }
     const P = B.plan, acts = P.acts;
@@ -422,9 +424,9 @@ export function createBulk(d) {
       if (!r.status && a.flow === 'reg' && B.bound && B.bound[a.index]) { r.status = 'skip'; r.text = '已注册，跳过'; }
       const cls = r.status === 'done' || r.status === 'simok' ? 'ok' : r.status === 'failed' ? 'err' : r.status === 'skip' ? 'muted' : r.status === 'simwarn' ? 'warn' : '';
       const tx = Object.entries(r.txs || {}).map(([k, h]) => `${esc(k)}:${explorerTx(h, BSC)}`).join(' ');
-      return `<tr><td>${i + 1}</td><td>${tstr(a.t)}</td><td>+${dur(a.t - acts[0].t)}</td><td>${a.index}</td><td class="addr">${addr ? explorerAddr(addr, BSC) : '<span class="muted">导入后显示</span>'}</td><td>${FLOWNAME[a.flow]}</td><td>${a.flow === 'fund' || a.flow === 'reg' ? '—' : a.u}</td><td style="white-space:normal">${esc(detail(a))}</td><td class="${cls}" style="white-space:normal">${esc(r.text || '待处理')}</td><td style="white-space:normal">${tx}</td></tr>`;
+      return `<tr${r.status === 'running' ? ' class="cur"' : ''}><td>${i + 1}</td><td>${tstr(a.t)}</td><td>+${dur(a.t - acts[0].t)}</td><td>${a.index}</td><td class="addr">${addr ? explorerAddr(addr, BSC) : '<span class="muted">导入后显示</span>'}</td><td>${FLOWNAME[a.flow]}</td><td>${a.flow === 'fund' || a.flow === 'reg' ? '—' : a.u}</td><td style="white-space:normal">${esc(detail(a))}</td><td class="${cls}" style="white-space:normal">${esc(r.text || '待处理')}</td><td style="white-space:normal">${tx}</td></tr>`;
     }).join('');
-    el.innerHTML = `<div class="tablewrap" style="max-height:420px"><table><tr><th>#</th><th>计划时间</th><th>距开始</th><th>序号</th><th>地址</th><th>动作</th><th>金额 U</th><th>说明</th><th>状态</th><th>交易</th></tr>${rows}</table></div>${acts.length > 3000 ? `<p class="hint">只显示前 3000 行，共 ${acts.length} 行（CSV 里是全部）。</p>` : ''}`;
+    paintIn(PG, el, `<div class="tablewrap" style="max-height:420px"><table><tr><th>#</th><th>计划时间</th><th>距开始</th><th>序号</th><th>地址</th><th>动作</th><th>金额 U</th><th>说明</th><th>状态</th><th>交易</th></tr>${rows}</table></div>${acts.length > 3000 ? `<p class="hint">只显示前 3000 行，共 ${acts.length} 行（CSV 里是全部）。</p>` : ''}`);
   }
 
   function generate(reroll) {
@@ -495,6 +497,9 @@ export function createBulk(d) {
     const inviter = (pr.reg && pr.reg.root) || pr.inviter || B.funder.address;
     const refOf = {}; for (const a of P.acts) if (a.flow === 'reg') refOf[a.index] = a.refIdx != null ? sub(a.refIdx).address : inviter;
     let okN = 0, warnN = 0, failN = 0, skipN = 0; const notesTop = [];
+    const pg = PG || { start() {}, at() {}, phase() {}, count() {}, end() {} };
+    const cnt = () => pg.count({ ok: okN, warn: warnN, fail: failN, skip: skipN });
+    pg.start(P.acts.length, sim ? '模拟中' : '真实执行中'); pg.phase('预检中…');
     try {
       await refreshChain(); const ch = B.chain;
       // 预检
@@ -525,16 +530,17 @@ export function createBulk(d) {
       if (!sim && !preOk) throw new Error('预检未通过，已停止（见上方）');
       // 真实执行：整体平移到「现在」之后
       const shift = sim ? 0 : Math.max(0, Date.now() + 5000 - P.acts[0].t);
-      const ctxOf = async w => ({ wallet: w, mode, chainId, scope: {} });
+      const ctxOf = async w => ({ wallet: w, mode, chainId, scope: {}, onPhase: t => pg.phase(t) });
       const fctx = await ctxOf(B.funder);
       const simBound = new Set();
       for (const a of P.acts) {
         if (B.stop) { notesTop.push('已手动停止'); break; }
+        cnt(); pg.at(P.acts.indexOf(a) + 1, `#${a.index} ${FLOWNAME[a.flow]}${a.flow === 'fund' || a.flow === 'reg' ? '' : ' ' + a.u + ' U'}`);
         const prev = B.results[a.id];
         if (!sim && prev && (prev.status === 'done' || prev.status === 'skip')) continue;
         if (!sim) {
           const at = a.t + shift;
-          while (Date.now() < at && !B.stop) { $('bkHint').textContent = `等待 #${P.acts.indexOf(a) + 1} ${FLOWNAME[a.flow]}，还剩 ${dur(at - Date.now())}`; await sleep(Math.min(1000, at - Date.now())); }
+          while (Date.now() < at && !B.stop) { $('bkHint').textContent = `等待 #${P.acts.indexOf(a) + 1} ${FLOWNAME[a.flow]}，还剩 ${dur(at - Date.now())}`; pg.phase(`按计划时间等待，还剩 ${dur(at - Date.now())}`, { noTimer: true }); await sleep(Math.min(1000, at - Date.now())); }
           if (B.stop) { notesTop.push('已手动停止'); break; }
         }
         const w = sub(a.index); const notes = [];
@@ -628,11 +634,12 @@ export function createBulk(d) {
         }
         persist();
       }
+      cnt(); pg.end(`${sim ? '模拟' : '执行'}结束：通过 ${okN} · 失败 ${failN}${notesTop.length ? ' · ' + notesTop.join('；') : ''}`, failN ? 'err' : 'ok');
       const passed = sim && failN === 0 && preOk && !B.stop;
       if (sim) B.simOk = passed ? simSig() : null;
       $('bkSummary').innerHTML = `<p class="${failN ? 'err' : 'ok'}">${sim ? '模拟' : '执行'}结束：通过 ${okN} · 依赖前序无法验证 ${warnN} · 跳过 ${skipN} · 失败 ${failN}${notesTop.length ? ' · ' + esc(notesTop.join('；')) : ''}${sim ? (passed ? '。可以点「执行（真实）」。' : '。预检或模拟未通过，不能执行。') : ''}</p>` + $('bkSummary').innerHTML;
       logLine(`批量计划${sim ? '模拟' : '执行'}：通过 ${okN} 警告 ${warnN} 跳过 ${skipN} 失败 ${failN}`);
-    } catch (e) { $('bkSummary').innerHTML = `<p class="err">${esc(E.decodeErr(e))}</p>` + $('bkSummary').innerHTML; if (sim) B.simOk = null; }
+    } catch (e) { pg.end('出错停止：' + E.decodeErr(e), 'err'); $('bkSummary').innerHTML = `<p class="err">${esc(E.decodeErr(e))}</p>` + $('bkSummary').innerHTML; if (sim) B.simOk = null; }
     finally { B.running = false; updateButtons(); renderAcct(); }
   }
   async function execute() {
@@ -689,14 +696,14 @@ export function createBulk(d) {
     const bd = RG.bound; const doneN = bd ? rows.filter(x => bd[x.index]).length : 0; const todoN = rows.length - doneN;
     const bnbTxt = q.fund ? `<br>已注册检查：${!B.root ? '导入账号后自动检查' : !bd ? '检查中…' : `待注册 <b>${todoN}</b> 个 · 已注册 <b>${doneN}</b> 个（跳过：不入金、不注册${q.sweep ? '，仍会归集' : ''}）`} · 出资账号需转出 BNB ≈ <b>${Math.round(Number(q.fundBnb) * todoN * 1e8) / 1e8}</b>（${q.fundBnb} × ${todoN}，按地址现有余额补足，实际可能更少；另加出资账号自己的转账 gas）` : `<br>已注册检查：${!B.root ? '导入账号后自动检查' : !bd ? '检查中…' : `待注册 <b>${todoN}</b> 个 · 已注册 <b>${doneN}</b> 个（跳过${q.sweep ? '，仍会归集' : ''}）`}`;
     $('bkRegSummary').innerHTML = `<p>${rows.length} 个地址 · 方式：${q.mode === 'chain' ? '链式' : '全部绑到 ' + esc(rootTxt)} · 批量注册间隔 ${q.gap[0]}–${q.gap[1]} 秒${q.fund ? ` · 每地址补足 BNB ${q.fundBnb}，入金后等 ${q.fw[0]}–${q.fw[1]} 秒` : ' · 不入金（地址需自己有 BNB 付 gas）'}${q.sweep ? `<br><b>注册后归集到：</b><span class="mono">${esc(sweepDest(q))}</span>${q.sweepTo ? ' <span class="warn">（指定地址，请核对）</span>' : '（出资账号/主地址）'}` : ''}${bnbTxt}<br>开始 ${tstr(RG.plan.t0)} · 结束约 ${tstr(last)}（泰国本机时间）· 共 ${dur(last - RG.plan.t0)}；真实执行会整体平移到点执行时开始</p>`;
-    el.innerHTML = `<div class="tablewrap" style="max-height:360px"><table><tr><th>#</th><th>序号</th><th>地址</th><th>推荐人</th><th>入金时间</th><th>注册时间</th><th>距开始</th><th>归集</th><th>状态</th><th>交易</th></tr>${rows.map((x, i) => {
+    paintIn(PGR, el, `<div class="tablewrap" style="max-height:360px"><table><tr><th>#</th><th>序号</th><th>地址</th><th>推荐人</th><th>入金时间</th><th>注册时间</th><th>距开始</th><th>归集</th><th>状态</th><th>交易</th></tr>${rows.map((x, i) => {
       const r = Object.assign({}, RG.results[x.index] || {}); const addr = B.root ? sub(x.index).address : '';
       const isB = !!(bd && bd[x.index]); if (!r.status && isB) { r.status = 'skip'; r.text = '已注册，跳过' + (q.sweep ? '（会归集）' : ''); }
       const ref = x.refIdx != null ? `#${x.refIdx}${B.root ? ' ' + short(sub(x.refIdx).address) : ''}` : esc(rootTxt);
       const cls = r.status === 'done' || r.status === 'simok' ? 'ok' : r.status === 'failed' ? 'err' : r.status === 'skip' ? 'muted' : r.status === 'simwarn' ? 'warn' : '';
       const tx = Object.entries(r.txs || {}).map(([k, h]) => `${esc(k)}:${explorerTx(h, BSC)}`).join(' ');
-      return `<tr><td>${i + 1}</td><td>${x.index}</td><td class="addr">${addr ? explorerAddr(addr, BSC) : '<span class="muted">导入后显示</span>'}</td><td class="mono">${ref}</td><td>${x.tFund && !isB ? tstr(x.tFund) : '—'}</td><td>${tstr(x.t)}</td><td>+${dur(x.t - RG.plan.t0)}</td><td class="mono">${q.sweep ? '→ ' + esc(short(sweepDest(q))) : '—'}</td><td class="${cls}" style="white-space:normal">${esc(r.text || '待处理')}</td><td style="white-space:normal">${tx}</td></tr>`;
-    }).join('')}</table></div>`;
+      return `<tr${r.status === 'running' ? ' class="cur"' : ''}><td>${i + 1}</td><td>${x.index}</td><td class="addr">${addr ? explorerAddr(addr, BSC) : '<span class="muted">导入后显示</span>'}</td><td class="mono">${ref}</td><td>${x.tFund && !isB ? tstr(x.tFund) : '—'}</td><td>${tstr(x.t)}</td><td>+${dur(x.t - RG.plan.t0)}</td><td class="mono">${q.sweep ? '→ ' + esc(short(sweepDest(q))) : '—'}</td><td class="${cls}" style="white-space:normal">${esc(r.text || '待处理')}</td><td style="white-space:normal">${tx}</td></tr>`;
+    }).join('')}</table></div>`);
   }
   // 注册后归集：绑定成功后立刻把 USDT + 剩余 BNB 转到归集地址（复用钱包页归集的 planChildSweep 计算：先代币、后原生币，预留 gas）
   async function sweepOne(w, sim, q, set, notes, step, ctxOf, already) {
@@ -748,6 +755,9 @@ export function createBulk(d) {
     const p = prov(), c = C(), q = RG.plan.p, rows = RG.plan.rows, chainId = S.chains[BSC].chainId;
     const root = q.root || B.funder.address;
     let okN = 0, warnN = 0, skipN = 0, failN = 0; const top = [];
+    const pg = PGR || { start() {}, at() {}, phase() {}, count() {}, end() {} };
+    const cnt = () => pg.count({ ok: okN, warn: warnN, fail: failN, skip: skipN });
+    pg.start(rows.length, sim ? '注册模拟中' : '注册执行中'); pg.phase('预检中…');
     try {
       const fee = await p.getFeeData(); const gp = fee.gasPrice || 0n;
       const bmap = await boundMap(rows.map(x => x.index)); RG.bound = bmap; const states = rows.map(x => !!bmap[x.index]);
@@ -765,7 +775,7 @@ export function createBulk(d) {
       const shift = sim ? 0 : Math.max(0, Date.now() + 5000 - RG.plan.t0);
       const nonces = {};
       const simFund = sim && q.fund ? toW(String(q.fundBnb)) : null; // 模拟：子地址按「已入金」余额计算 gas
-      const ctxOf = async w => { if (!sim && nonces[w.address] === undefined) nonces[w.address] = await p.getTransactionCount(w.address, 'pending'); return { wallet: w, mode, chainId, scope: {}, nextNonce: async () => nonces[w.address]++, simMinBal: simFund && w.address !== B.funder.address ? simFund : undefined }; };
+      const ctxOf = async w => { if (!sim && nonces[w.address] === undefined) nonces[w.address] = await p.getTransactionCount(w.address, 'pending'); return { wallet: w, mode, chainId, scope: {}, onPhase: t => pg.phase(t), nextNonce: async () => nonces[w.address]++, simMinBal: simFund && w.address !== B.funder.address ? simFund : undefined }; };
       const fctx = await ctxOf(B.funder);
       let rrT = null; const rerender = () => { if (!sim) return renderReg(); if (!rrT) rrT = setTimeout(() => { rrT = null; renderReg(); }, 300); };
       // 一个地址的完整流程；返回 'stop' 表示停止后续
@@ -774,7 +784,7 @@ export function createBulk(d) {
         const x = rows[i], w = sub(x.index), prev = RG.results[x.index];
         if (!sim && prev && (prev.status === 'done' || prev.status === 'skip')) return;
         const set = patch => { const { tx, ...rest } = patch; const r = RG.results[x.index] = Object.assign({ txs: {} }, RG.results[x.index], rest); if (tx) Object.assign(r.txs, tx); rerender(); };
-        const waitTo = async at => { while (!sim && Date.now() < at && !B.stop) { $('bkRegHint').textContent = `等待 #${i + 1}（序号 ${x.index}），还剩 ${dur(at - Date.now())}`; await sleep(Math.min(1000, at - Date.now())); } };
+        const waitTo = async at => { while (!sim && Date.now() < at && !B.stop) { $('bkRegHint').textContent = `等待 #${i + 1}（序号 ${x.index}），还剩 ${dur(at - Date.now())}`; pg.phase(`按计划时间等待，还剩 ${dur(at - Date.now())}`, { noTimer: true }); await sleep(Math.min(1000, at - Date.now())); } };
         const notes = []; let dep = false;
         const step = async (ctx, label, tx, key, depOk) => {
           const r = await E.sendOrSim(ctx, tx, `[注册 ${x.index}] ${label}`);
@@ -788,6 +798,7 @@ export function createBulk(d) {
           if (q.sweep) { set({ status: 'running', text: (sim ? '模拟' : '执行') + '归集中…' }); try { await sweepOne(w, sim, q, set, notes, step, ctxOf, true); } catch (e) { notes.push('归集失败：' + E.decodeErr(e)); } }
           set({ status: 'skip', text: why + (notes.length ? '；' + notes.join('；') : '') }); skipN++;
         };
+        if (!(sim && q.mode !== 'chain')) pg.at(i + 1, `序号 ${x.index} ${short(w.address)}`);
         if (states[i]) { await skipBound('已注册，跳过（不入金、不注册）'); lsSet(K.reg, { plan: RG.plan, results: RG.results }); return; }
         set({ status: 'running', text: sim ? '模拟中…' : '执行中…' });
         try {
@@ -817,7 +828,7 @@ export function createBulk(d) {
         lsSet(K.reg, { plan: RG.plan, results: RG.results });
       };
       // 模拟 + 固定推荐人：各地址互不依赖，同时跑 6 个，速度快很多；链式和真实执行仍逐个按顺序来
-      let doneN = 0; const progress = () => { if (sim) $('bkRegHint').textContent = `模拟中 ${doneN}/${rows.length}`; };
+      let doneN = 0; const progress = () => { cnt(); if (sim) $('bkRegHint').textContent = `模拟中 ${doneN}/${rows.length}`; if (sim && q.mode !== 'chain') pg.at(doneN, '同时模拟 6 个'); };
       if (sim && q.mode !== 'chain') {
         let next = 0;
         const worker = async () => { while (next < rows.length && !B.stop) { const i = next++; await doRow(i); doneN++; progress(); } };
@@ -830,12 +841,12 @@ export function createBulk(d) {
           doneN++; progress();
         }
       }
-      renderReg();
+      renderReg(); cnt(); pg.end(`注册${sim ? '模拟' : '执行'}结束：通过 ${okN} · 失败 ${failN}${top.length ? ' · ' + top.join('；') : ''}`, failN ? 'err' : 'ok');
       const passed = sim && failN === 0 && !gates.length && !B.stop;
       if (sim) RG.simOk = passed ? regSig() : null;
       $('bkRegSummary').innerHTML = `<p class="${failN ? 'err' : 'ok'}">注册${sim ? '模拟' : '执行'}结束：通过 ${okN} · 依赖前一个无法验证 ${warnN} · 跳过 ${skipN} · 失败 ${failN}${top.length ? ' · ' + esc(top.join('；')) : ''}${sim ? (passed ? '。可以点「执行注册（真实）」。' : '。预检或模拟未通过，不能执行。') : ''}</p>` + $('bkRegSummary').innerHTML;
       logLine(`注册计划${sim ? '模拟' : '执行'}：通过 ${okN} 警告 ${warnN} 跳过 ${skipN} 失败 ${failN}`);
-    } catch (e) { $('bkRegSummary').innerHTML = `<p class="err">${esc(E.decodeErr(e))}</p>` + $('bkRegSummary').innerHTML; if (sim) RG.simOk = null; }
+    } catch (e) { pg.end('出错停止：' + E.decodeErr(e), 'err'); $('bkRegSummary').innerHTML = `<p class="err">${esc(E.decodeErr(e))}</p>` + $('bkRegSummary').innerHTML; if (sim) RG.simOk = null; }
     finally { B.running = false; $('bkRegHint').textContent = ''; updateButtons(); lsSet(K.reg, { plan: RG.plan, results: RG.results }); renderAcct(); }
   }
   async function regExecute() {
@@ -877,6 +888,7 @@ export function createBulk(d) {
   }
   function init() {
     renderUi();
+    if (d.createProgress) { PG = d.createProgress($('bkPlan')); PGR = d.createProgress($('bkRegPlan')); }
     $('bkImport').onclick = importAccount;
     $('bkGen').onclick = () => generate(false); $('bkReroll').onclick = () => generate(true);
     $('bkSim').onclick = () => runAll('sim'); $('bkExec').onclick = execute; $('bkStop').onclick = () => { B.stop = true; };

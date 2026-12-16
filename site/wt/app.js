@@ -1,8 +1,9 @@
 import * as ethers from './vendor/ethers.min.js';
-import { createEngine } from './engine.js?v=9105e0b3';
-import { createRandSub } from './randsub.js?v=4e35bd58';
-import { createBulk } from './bulk.js?v=4fd242f8';
-import { createAirdrop } from './airdrop.js?v=7e7b1d29';
+import { createEngine } from './engine.js?v=656f2132';
+import { createRandSub } from './randsub.js?v=cf9c1374';
+import { createBulk } from './bulk.js?v=70cf06da';
+import { createAirdrop } from './airdrop.js?v=fc9f575f';
+import { createProgress } from './progress.js?v=ec18ff0d';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -54,6 +55,9 @@ const explorerAddr = (a, key = S.chainKey) => `<a href="${S.chains[key].explorer
 const allWallets = () => S.master ? [{ index: 0, label: '主钱包', path: (S.wallet && S.wallet.type !== 'pk') ? `${S.wallet.prefix}/0` : 'imported-key', address: S.master.address, wallet: S.master }, ...S.children.map(c => ({ ...c, label: '子 #' + c.index }))] : [];
 const selectedWallets = () => allWallets().filter(w => S.selected.has(w.address));
 
+// 每个结果表格上方的进度面板（progress.js）
+const PG = {};
+
 // ---------------- 弹窗 ----------------
 function confirmDialog(title, html, { requireType = false, okText = '确定', cancelText = '取消' } = {}) {
   return new Promise(resolve => {
@@ -76,6 +80,8 @@ async function init() {
   if (ui.chainKey && S.chains[ui.chainKey]) S.chainKey = ui.chainKey;
   S.dappId = ui.dappId && S.dapps.find(d => d.id === ui.dappId) ? ui.dappId : S.dapps[0]?.id;
   (chain().tokens || []).forEach(t => S.tokensOn.add(t.address.toLowerCase()));
+  PG.transfer = createProgress($('transferResult').parentNode); PG.sweep = createProgress($('sweepResult').parentNode);
+  PG.dapp = createProgress($('dappResult').parentNode); PG.generic = createProgress($('gResult').parentNode);
   bindUI(); renderChainSel(); renderDappSel(); renderTokens(); renderDapp(); renderCfg(); updateLock(); renderSavedAddrs();
   logLine('工具已就绪。私钥只保存在本页内存，不写入任何存储、不上传。');
 }
@@ -361,14 +367,19 @@ async function sendTransfer() {
   const rules = '<p class="hint">每笔都会重新 estimateGas（加 20% 缓冲）并读取当前网络 gas 价；发送前检查主钱包 BNB 是否够付本笔金额+gas。真实模式：一笔确认成功（回执 status=1）后才发送下一笔；nonce 每次从链上 pending 读取。某一笔失败或等待确认超时会停下，可选择停止后续或跳过本笔继续。</p>';
   if (!await confirmDialog(S.mode === 'real' ? '确认批量转账（真实）' : '确认批量转账（模拟）', modeHtml() + html + rules, { requireType: S.mode === 'real', okText: S.mode === 'real' ? '确认广播' : '开始模拟' })) return;
   const prov = provider(); const master = S.master.connect(prov);
-  const ctx = { wallet: master, mode: S.mode, chainId: chain().chainId, scope: {} };
+  const pg = PG.transfer;
+  const ctx = { wallet: master, mode: S.mode, chainId: chain().chainId, scope: {}, onPhase: t => pg.phase(t) };
   const rows = [];
-  const render = () => $('transferResult').innerHTML = '<tr><th>接收钱包</th><th>币种</th><th>数量</th><th>状态</th><th>详情</th><th>交易</th></tr>' + rows.map(r => `<tr><td class="addr">${short(r.to)}</td><td>${esc(r.sym)}</td><td>${esc(r.amt)}</td><td class="${r.cls}">${esc(r.st)}</td><td style="white-space:normal">${esc(r.detail)}</td><td>${r.tx ? explorerTx(r.tx) : ''}</td></tr>`).join('');
+  const render = () => pg.render($('transferResult'), () => { $('transferResult').innerHTML = '<tr><th>接收钱包</th><th>币种</th><th>数量</th><th>状态</th><th>详情</th><th>交易</th></tr>' + rows.map(r => `<tr${r.cur ? ' class="cur"' : ''}><td class="addr">${short(r.to)}</td><td>${esc(r.sym)}</td><td>${esc(r.amt)}</td><td class="${r.cls}">${esc(r.st)}</td><td style="white-space:normal">${esc(r.detail)}</td><td>${r.tx ? explorerTx(r.tx) : ''}</td></tr>`).join(''); });
   let stopped = false, skipN = 0, failN = 0, okN = 0;
+  pg.start(targets.length * items.length, S.mode === 'real' ? '真实转账中' : '模拟中');
   for (const t of targets) {
     if (stopped) break;
     for (const it of items) {
-      const row = { to: t.address, sym: it.symbol, amt: it.amount, st: '进行中…', cls: 'warn' }; rows.push(row); render();
+      if (rows.length) rows[rows.length - 1].cur = false;
+      pg.count({ ok: okN, fail: failN });
+      pg.at(rows.length + 1, `${it.amount} ${it.symbol} → ${short(t.address)}`);
+      const row = { to: t.address, sym: it.symbol, amt: it.amount, st: '进行中…', cls: 'warn', cur: true }; rows.push(row); render();
       const tx = it.key === 'native' ? { to: t.address, value: it.wei } : { to: it.address, data: E.ERC20.encodeFunctionData('transfer', [t.address, it.wei]), value: 0n };
       try {
         const r = await E.sendOrSim(ctx, tx, `转 ${it.amount} ${it.symbol} → ${t.address}`);
@@ -392,6 +403,9 @@ async function sendTransfer() {
       render();
     }
   }
+  if (rows.length) rows[rows.length - 1].cur = false;
+  pg.count({ ok: okN, fail: failN }); render();
+  pg.end(`成功 ${okN} · 失败 ${failN} · 共 ${targets.length * items.length} 笔${stopped ? '，已中途停止' : ''}`, failN ? 'err' : 'ok');
   if (stopped) {
     for (const t of targets) for (const it of items) {
       if (rows.some(r => r.to === t.address && r.sym === it.symbol && r.amt === it.amount)) continue;
@@ -484,23 +498,31 @@ async function sendSweep() { touch();
   if (!ops.length) return alert('没有可归集的余额（或未勾选补 gas，有代币的钱包被跳过）');
   if (!await confirmDialog(S.mode === 'real' ? '确认一键归集（真实）' : '确认一键归集（模拟）', modeHtml() + html, { requireType: S.mode === 'real', okText: S.mode === 'real' ? '确认广播' : '开始模拟' })) return;
   const prov = provider();
-  const out = [];
-  const render = () => $('sweepResult').innerHTML = '<tr><th>发送钱包</th><th>方向</th><th>币种</th><th>数量</th><th>状态</th><th>详情</th><th>交易</th></tr>' +
-    out.map(r => `<tr><td class="addr">${esc(r.fromL)} ${short(r.from)}</td><td>${esc(r.dir)}</td><td>${esc(r.sym)}</td><td>${esc(r.amt)}</td><td class="${r.cls}">${esc(r.st)}</td><td style="white-space:normal">${esc(r.detail)}</td><td>${r.tx ? explorerTx(r.tx) : ''}</td></tr>`).join('');
+  const out = []; const pg = PG.sweep; let okN = 0, failN = 0;
+  const render = () => pg.render($('sweepResult'), () => { $('sweepResult').innerHTML = '<tr><th>发送钱包</th><th>方向</th><th>币种</th><th>数量</th><th>状态</th><th>详情</th><th>交易</th></tr>' +
+    out.map(r => `<tr${r.cur ? ' class="cur"' : ''}><td class="addr">${esc(r.fromL)} ${short(r.from)}</td><td>${esc(r.dir)}</td><td>${esc(r.sym)}</td><td>${esc(r.amt)}</td><td class="${r.cls}">${esc(r.st)}</td><td style="white-space:normal">${esc(r.detail)}</td><td>${r.tx ? explorerTx(r.tx) : ''}</td></tr>`).join(''); });
+  // 预计笔数（只用于进度显示）
+  let planN = doTopup ? rows.filter(p => p.useTopup).length : 0;
+  for (const p of rows) { if (p.topup && !p.useTopup) continue; if (p.willTokens || (p.useTopup && p.tokenRows.length)) planN += p.tokenRows.length; if (p.willNative || (p.useTopup && p.nativeSend > 0n)) planN++; }
+  pg.start(planN, S.mode === 'real' ? '归集中' : '模拟中');
   const runOne = async (wallet, tx, row, opts) => {
-    out.push(row); render();
-    const ctx = { wallet, mode: S.mode, chainId: chain().chainId, scope: {}, nextNonce: async () => row._nonce() };
+    if (out.length) out[out.length - 1].cur = false;
+    row.cur = true; out.push(row); pg.at(out.length, `${row.fromL} ${short(row.from)} ${row.dir} ${row.amt} ${row.sym}`); render();
+    const ctx = { wallet, mode: S.mode, chainId: chain().chainId, scope: {}, nextNonce: async () => row._nonce(), onPhase: t => pg.phase(t) };
     try {
       const r = await E.sendOrSim(ctx, tx, row.desc, opts || {});
       Object.assign(row, { st: r.status === 'ok' ? (S.mode === 'sim' ? '模拟通过' : '成功') : (r.status === 'sim-fail' ? '模拟回滚' : '失败'), cls: r.status === 'ok' ? 'ok' : 'err', detail: r.detail, tx: r.tx });
       if (r.status === 'fail' && S.mode === 'real' && !r.tx && row._rewind) row._rewind();
+      if (r.status === 'ok') okN++; else failN++; pg.count({ ok: okN, fail: failN });
       render();
       return r.status === 'ok';
     } catch (e) {
+      failN++; pg.count({ ok: okN, fail: failN });
       Object.assign(row, { st: '失败', cls: 'err', detail: E.decodeErr(e) }); render();
       return false;
     }
   };
+  const finish = stopped => { if (out.length) out[out.length - 1].cur = false; render(); pg.end(`成功 ${okN} · 失败 ${failN} · 共 ${out.length} 笔${stopped ? '，已中途停止' : ''}`, failN ? 'err' : 'ok'); };
   // 1) 主钱包补 gas
   if (doTopup) {
     const master = S.master.connect(prov);
@@ -511,7 +533,7 @@ async function sendSweep() { touch();
       if (!p.useTopup) continue;
       const row = { from: master.address, fromL: '主钱包', dir: '补 gas → 子', sym: chain().symbol, amt: ethers.formatEther(p.topup), st: '进行中…', cls: 'warn', desc: `补 gas ${p.topup} → ${p.address}`, _nonce: next, _rewind: rewind };
       const ok = await runOne(master, { to: p.address, value: p.topup }, row, { gasPrice: gp });
-      if (!ok && S.mode === 'real') { logLine('补 gas 失败，已停止归集'); return; }
+      if (!ok && S.mode === 'real') { logLine('补 gas 失败，已停止归集'); finish(true); return; }
     }
   }
   // 2) 每个子钱包：代币全部转出，最后转原生币（预留 gasPrice*gasLimit）
@@ -541,10 +563,11 @@ async function sendSweep() { touch();
       if (value > 0n) {
         const row = { from: child.address, fromL: p.label, dir: '→ 主钱包', sym: chain().symbol, amt: ethers.formatEther(value), st: '进行中…', cls: 'warn', desc: `归集 ${chain().symbol}`, _nonce: next, _rewind: rewind };
         const ok = await runOne(child, { to: S.master.address, value }, row, { gasLimit: p.nativeGasLimit, gasPrice: gp });
-        if (!ok && S.mode === 'real') { logLine('原生币归集失败，已停止'); return; }
+        if (!ok && S.mode === 'real') { logLine('原生币归集失败，已停止'); finish(true); return; }
       }
     }
   }
+  finish(false);
   logLine(`一键归集${S.mode === 'sim' ? '模拟' : ''}完成，共 ${out.length} 笔`);
 }
 
@@ -583,14 +606,18 @@ async function batchLogin() {
   if (!await confirmDialog('批量签名登录', `<p>Dapp：<b>${esc(d.name)}</b>，钱包数：<b>${ws.length}</b></p><p>每个钱包会用私钥在本地对登录文案签名（链下，不花 gas、不授权资产），然后通过本站同源代理（只转发登录与 /api/me，不记录）把签名提交给 Dapp 的登录接口：<br><span class="mono">${esc(d.login?.request?.url || '无')}</span></p><p class="hint">请只对你信任的 Dapp 登录。签名内容会在结果里显示。</p>`, { okText: '开始登录' })) return;
   const auth = S.auth[d.id] ||= {};
   const rows = ws.map(w => ({ w, html: '进行中…' }));
-  const render = () => $('dappResult').innerHTML = '<tr><th>钱包</th><th>结果</th><th>明细</th></tr>' + rows.map(r => `<tr><td class="addr">${esc(r.w.label)}<br>${short(r.w.address)}</td><td class="${r.cls || 'warn'}">${esc(r.st || '…')}</td><td style="white-space:normal">${r.html}</td></tr>`).join('');
+  const pg = PG.dapp; const tally = () => pg.count({ ok: rows.filter(r => r.cls === 'ok').length, fail: rows.filter(r => r.cls === 'err').length, warn: rows.filter(r => r.cls === 'warn').length, skip: rows.filter(r => r.cls === 'muted').length });
+  const render = () => pg.render($('dappResult'), () => { $('dappResult').innerHTML = '<tr><th>钱包</th><th>结果</th><th>明细</th></tr>' + rows.map(r => `<tr${r.busy ? ' class="cur"' : ''}><td class="addr">${esc(r.w.label)}<br>${short(r.w.address)}</td><td class="${r.cls || 'warn'}">${esc(r.st || '…')}</td><td style="white-space:normal">${r.html}</td></tr>`).join(''); });
+  pg.start(rows.length, '登录中'); let started = 0;
   render();
   await pool(rows, Number($('concurrency').value) || 1, async r => {
-    const ctx = { wallet: r.w.wallet.connect(provider(ck)), mode: S.mode, chainId: S.chains[ck].chainId, scope: baseScope(d, r.w, ck) };
+    r.busy = true; pg.at(++started, `${r.w.label} ${short(r.w.address)}`); render();
+    const ctx = { wallet: r.w.wallet.connect(provider(ck)), mode: S.mode, chainId: S.chains[ck].chainId, scope: baseScope(d, r.w, ck), onPhase: t => pg.phase(t) };
     const res = await E.login(d, ctx);
     if (res.ok && res.auth) auth[r.w.address.toLowerCase()] = res.auth;
-    Object.assign(r, { st: res.ok ? '登录成功' : '失败', cls: res.ok ? 'ok' : 'err', html: stepsHtml(res.steps, ck) }); render();
+    Object.assign(r, { st: res.ok ? '登录成功' : '失败', cls: res.ok ? 'ok' : 'err', html: stepsHtml(res.steps, ck), busy: false }); tally(); render();
   });
+  pg.end(`登录成功 ${rows.filter(r => r.cls === 'ok').length} / ${rows.length}`, rows.some(r => r.cls === 'err') ? 'err' : 'ok');
   renderWalletTable(); logLine(`批量登录完成：${rows.filter(r => r.cls === 'ok').length}/${rows.length} 成功`);
 }
 
@@ -686,16 +713,19 @@ async function batchAction() {
   if (!await confirmDialog(`批量执行：${a.name}`, `${modeHtml()}<p>Dapp：<b>${esc(d.name)}</b> · 链：${esc(S.chains[ck].name)} · 钱包数：<b>${ws.length}</b></p><p>${varsHtml}</p>${extra}<p>会发送的链上步骤（每个钱包，已满足的会自动跳过）：</p><ol>${txSteps || '<li>无（只读）</li>'}</ol>`, { requireType: S.mode === 'real' && !!txSteps, okText: S.mode === 'real' ? '确认执行' : '开始模拟' })) return;
   const auth = S.auth[d.id] || {};
   const rows = ws.map(w => ({ w }));
-  const render = () => $('dappResult').innerHTML = '<tr><th>钱包</th><th>结果</th><th>明细</th></tr>' + rows.map(r => `<tr><td class="addr">${esc(r.w.label)}<br>${short(r.w.address)}</td><td class="${r.cls || 'warn'}">${esc(r.st || '进行中…')}</td><td style="white-space:normal">${r.html || ''}</td></tr>`).join('');
+  const pg = PG.dapp; const tally = () => pg.count({ ok: rows.filter(r => r.cls === 'ok').length, fail: rows.filter(r => r.cls === 'err').length, warn: rows.filter(r => r.cls === 'warn').length, skip: rows.filter(r => r.cls === 'muted').length }); let started = 0;
+  const render = () => pg.render($('dappResult'), () => { $('dappResult').innerHTML = '<tr><th>钱包</th><th>结果</th><th>明细</th></tr>' + rows.map(r => `<tr${r.busy ? ' class="cur"' : ''}><td class="addr">${esc(r.w.label)}<br>${short(r.w.address)}</td><td class="${r.cls || 'warn'}">${esc(r.st || '进行中…')}</td><td style="white-space:normal">${r.html || ''}</td></tr>`).join(''); });
+  pg.start(rows.length, S.mode === 'real' ? '执行中' : '模拟中');
   render();
   const runOne = async (r, inviterOverride, eligible) => {
+    r.busy = true; pg.at(++started, `${r.w.label} ${short(r.w.address)}`); render();
     const p = provider(ck);
     const wallet = r.w.wallet.connect(p);
     let nonce = null;
     const scope = baseScope(d, r.w, ck);
     if (inviterOverride) scope.inviter = inviterOverride;
     if (eligible) { scope.inviterEligible = eligible.ok ? 'true' : 'false'; scope.inviterMsg = eligible.why || ''; }
-    const ctx = { wallet, mode: S.mode, chainId: S.chains[ck].chainId, scope, auth: auth[r.w.address.toLowerCase()],
+    const ctx = { wallet, mode: S.mode, chainId: S.chains[ck].chainId, scope, auth: auth[r.w.address.toLowerCase()], onPhase: t => pg.phase(t),
       nextNonce: async () => { if (nonce === null) nonce = await p.getTransactionCount(wallet.address, 'pending'); return nonce++; } };
     try {
       const steps = await E.runSteps(a.steps, ctx);
@@ -713,6 +743,7 @@ async function batchAction() {
       }
       Object.assign(r, { st: onlyDup ? '已认购过' : failed ? '失败' : simFail ? '模拟有回滚' : (S.mode === 'sim' ? '模拟通过' : '完成'), cls: failed ? 'err' : simFail ? 'warn' : 'ok', html: stepsHtml(steps, ck) + (ctx.simNote ? `<div class="hint">${esc(ctx.simNote)}</div>` : ''), _okSub: okSub });
     } catch (e) { Object.assign(r, { st: '失败', cls: 'err', html: esc(E.decodeErr(e)) }); }
+    finally { r.busy = false; tally(); }
   };
   if (chainAct && chainPlan) {
     const assumed = new Set(); // addresses considered subscribed within this batch (after a successful/simulated subscribe)
@@ -750,6 +781,8 @@ async function batchAction() {
   } else {
     await pool(rows, Number($('concurrency').value) || 1, async r => { await runOne(r); render(); });
   }
+  tally(); render();
+  pg.end(`成功 ${rows.filter(r => r.cls === 'ok').length} · 失败 ${rows.filter(r => r.cls === 'err').length} · 共 ${rows.length} 个钱包`, rows.some(r => r.cls === 'err') ? 'err' : 'ok');
   logLine(`动作「${a.name}」${S.mode === 'sim' ? '模拟' : ''}完成`);
 }
 
@@ -784,16 +817,21 @@ async function runGeneric() {
   if (writes && !await confirmDialog('通用合约调用', `${modeHtml()}<p>合约：<span class="mono">${esc(to)}</span><br>函数：<b>${esc(f.format('sighash'))}</b><br>参数：${esc(JSON.stringify(args))}<br>value：${esc($('gValue').value)} · 钱包数：<b>${ws.length}</b>${apT ? `<br>先授权 ${esc(apA)} 个 ${esc(apT)}` : ''}</p>`, { requireType: S.mode === 'real', okText: S.mode === 'real' ? '确认执行' : '开始模拟' })) return;
   const d = dapp(); const vals = d ? (S.varVals[d.id] || {}) : {};
   const rows = ws.map(w => ({ w }));
-  const render = () => $('gResult').innerHTML = '<tr><th>钱包</th><th>结果</th><th>明细</th></tr>' + rows.map(r => `<tr><td class="addr">${esc(r.w.label)} ${short(r.w.address)}</td><td class="${r.cls || 'warn'}">${esc(r.st || '…')}</td><td style="white-space:normal">${r.html || ''}</td></tr>`).join('');
+  const pg = PG.generic; let started = 0;
+  const render = () => pg.render($('gResult'), () => { $('gResult').innerHTML = '<tr><th>钱包</th><th>结果</th><th>明细</th></tr>' + rows.map(r => `<tr${r.busy ? ' class="cur"' : ''}><td class="addr">${esc(r.w.label)} ${short(r.w.address)}</td><td class="${r.cls || 'warn'}">${esc(r.st || '…')}</td><td style="white-space:normal">${r.html || ''}</td></tr>`).join(''); });
+  pg.start(rows.length, writes ? (S.mode === 'real' ? '执行中' : '模拟中') : '读取中');
   render();
   await pool(rows, Number($('concurrency').value) || 1, async r => {
+    r.busy = true; pg.at(++started, `${r.w.label} ${short(r.w.address)}`); render();
     const p = provider(); const wallet = r.w.wallet.connect(p); let nonce = null;
-    const ctx = { wallet, mode: S.mode, chainId: chain().chainId, scope: { ...vals, c: d?.contracts || {}, wallet: wallet.address, wallet_lower: wallet.address.toLowerCase() },
+    const ctx = { wallet, mode: S.mode, chainId: chain().chainId, onPhase: t => pg.phase(t), scope: { ...vals, c: d?.contracts || {}, wallet: wallet.address, wallet_lower: wallet.address.toLowerCase() },
       nextNonce: async () => { if (nonce === null) nonce = await p.getTransactionCount(wallet.address, 'pending'); return nonce++; } };
     const st = await E.runSteps(steps, ctx);
     const bad = st.some(s => s.status === 'fail'), sf = st.some(s => s.status === 'sim-fail');
-    Object.assign(r, { st: bad ? '失败' : sf ? '模拟回滚' : '成功', cls: bad ? 'err' : sf ? 'warn' : 'ok', html: stepsHtml(st, S.chainKey) }); render();
+    Object.assign(r, { st: bad ? '失败' : sf ? '模拟回滚' : '成功', cls: bad ? 'err' : sf ? 'warn' : 'ok', html: stepsHtml(st, S.chainKey), busy: false });
+    pg.count({ ok: rows.filter(x => x.cls === 'ok').length, fail: rows.filter(x => x.cls === 'err').length, warn: rows.filter(x => x.cls === 'warn').length }); render();
   });
+  pg.end(`成功 ${rows.filter(x => x.cls === 'ok').length} · 失败 ${rows.filter(x => x.cls === 'err').length} · 共 ${rows.length} 个钱包`, rows.some(x => x.cls === 'err') ? 'err' : 'ok');
 }
 
 // ---------------- 配置编辑 ----------------
@@ -909,11 +947,11 @@ try { localStorage.removeItem('hdtool.autoWipe'); } catch {}
 let RS = null;
 let BK = null;
 function startRandSub() {
-  RS = createRandSub({ ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, explorerAddr, download, inviterEligible: inviterEligibleOnchain });
+  RS = createRandSub({ ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, explorerAddr, download, inviterEligible: inviterEligibleOnchain, createProgress });
   RS.init();
-  BK = createBulk({ ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, explorerAddr, download, inviterEligible: inviterEligibleOnchain });
+  BK = createBulk({ ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, explorerAddr, download, inviterEligible: inviterEligibleOnchain, createProgress });
   BK.init();
-  createAirdrop({ ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, download, chain, modeHtml, meta }).init();
+  createAirdrop({ ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, download, chain, modeHtml, meta, createProgress }).init();
 }
 
 function sanitizeAddrBook(book) {

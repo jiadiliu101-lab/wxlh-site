@@ -54,7 +54,8 @@ export function parseListText(ethers, text, fileName = '') {
 }
 
 export function createAirdrop(d) {
-  const { ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, download, chain, modeHtml, meta } = d;
+  const { ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, download, chain, modeHtml, meta, createProgress } = d;
+  let PG = null;
   const A = { doc: null, rows: [], tok: null, extra: [], simKey: null, last: null };
   const listKey = () => ethers.id([A.doc.date, A.tok.address.toLowerCase(), ...A.rows.map(r => r.address + ':' + r.amount)].join('|')).slice(0, 18);
   const sentKey = () => `airdrop:sent:${A.doc.date}:${A.tok.address.toLowerCase()}`;
@@ -74,6 +75,7 @@ export function createAirdrop(d) {
       <div class="row"><button id="adPreview" class="primary" disabled>预览（逐地址）</button><button id="adSim" class="primary" disabled>模拟空投转账（不上链）</button><button id="adReal" class="danger" disabled>执行真实转账（上链）</button><button id="adCsv" disabled>导出结果 CSV</button></div>
       <div id="adPrev"></div>
       <div class="tablewrap" style="max-height:420px;overflow:auto"><table id="adResult"></table></div></div>`);
+    PG = createProgress($('adResult').parentNode);
     $('adLoad').onclick = loadRemote; $('adFile').onchange = loadFile; $('adPreview').onclick = () => preview(); $('adSim').onclick = () => send(false); $('adReal').onclick = () => send(true); $('adCsv').onclick = exportCsv;
   }
 
@@ -166,13 +168,16 @@ export function createAirdrop(d) {
     const rules = real ? '<p class="hint">按名单顺序逐笔发送；每笔 estimateGas 加 20% 缓冲，上一笔回执成功才发下一笔。失败会立刻停下，先到区块浏览器核对，不要直接重发。成功的地址会记在本机，重复点不会重复发。</p>'
       : '<p class="hint">模拟：对每个地址做一次 estimateGas / eth_call，不会广播。余额不足的地址会显示失败。全部通过后才能进行真实转账。</p>';
     if (!await confirmDialog(real ? '确认空投转账（真实）' : '确认空投转账（模拟）', `<p><b>${real ? '真实转账：会上链，不可撤回' : '模拟：不上链'}</b></p>` + p.html + rules, { requireType: real, okText: real ? '确认广播' : '开始模拟' })) return;
-    const prov = provider(); const ctx = { wallet: S.master.connect(prov), mode: real ? 'real' : 'sim', chainId: chain().chainId, scope: {} };
+    const prov = provider(); const ctx = { wallet: S.master.connect(prov), mode: real ? 'real' : 'sim', chainId: chain().chainId, scope: {}, onPhase: t => PG.phase(t) };
     const done = sentGet(); const rows = [];
-    const render = () => $('adResult').innerHTML = '<tr><th>#</th><th>地址</th><th>数量</th><th>状态</th><th>详情</th><th>交易</th></tr>' + rows.map((r, i) => `<tr><td>${i + 1}</td><td class="addr">${esc(r.to)}</td><td>${esc(r.amt)}</td><td class="${r.cls}">${esc(r.st)}</td><td style="white-space:normal">${esc(r.detail || '')}</td><td>${r.tx ? explorerTx(r.tx) : ''}</td></tr>`).join('');
+    const render = () => PG.render($('adResult'), () => { $('adResult').innerHTML = '<tr><th>#</th><th>地址</th><th>数量</th><th>状态</th><th>详情</th><th>交易</th></tr>' + rows.map((r, i) => `<tr${r.cur ? ' class="cur"' : ''}><td>${i + 1}</td><td class="addr">${esc(r.to)}</td><td>${esc(r.amt)}</td><td class="${r.cls}">${esc(r.st)}</td><td style="white-space:normal">${esc(r.detail || '')}</td><td>${r.tx ? explorerTx(r.tx) : ''}</td></tr>`).join(''); });
     A.last = rows; let ok = 0, fail = 0, skip = 0, stopped = false, cum = 0n;
+    PG.start(A.rows.length, real ? '真实转账中' : '模拟中');
     for (let i = 0; i < A.rows.length && !stopped; i++) {
       const t = A.rows[i]; cum += p.wei[i];
-      const row = { to: t.address, amt: t.amount, st: '进行中…', cls: 'warn' }; rows.push(row);
+      if (rows.length) { rows[rows.length - 1].cur = false; PG.count({ ok, fail, skip }); }
+      const row = { to: t.address, amt: t.amount, st: '进行中…', cls: 'warn', cur: true }; rows.push(row);
+      PG.at(i + 1, `${short(t.address)} → ${t.amount} ${A.tok.symbol}`);
       if (real && done[t.address.toLowerCase()]) { Object.assign(row, { st: '已发过（跳过）', cls: 'muted', tx: typeof done[t.address.toLowerCase()] === 'string' ? done[t.address.toLowerCase()] : '' }); skip++; render(); continue; }
       render();
       if (!real && p.bal < cum) { fail++; Object.assign(row, { st: '模拟失败', cls: 'err', detail: `代币余额不足：累计需要 ${ethers.formatUnits(cum, A.tok.decimals)}，主钱包只有 ${ethers.formatUnits(p.bal, A.tok.decimals)}` }); render(); continue; }
@@ -186,6 +191,9 @@ export function createAirdrop(d) {
       } catch (e) { fail++; Object.assign(row, { st: real ? '失败' : '模拟失败', cls: 'err', detail: E.decodeErr(e) }); if (real) { stopped = true; logLine('空投转账异常，已停止：' + E.decodeErr(e)); } }
       render();
     }
+    if (rows.length) rows[rows.length - 1].cur = false;
+    PG.count({ ok, fail, skip }); render();
+    PG.end(`成功 ${ok} · 失败 ${fail} · 跳过 ${skip} · 共 ${A.rows.length}${stopped ? '，出错后已停止' : ''}`, fail ? 'err' : 'ok');
     if (stopped) { for (let j = rows.length; j < A.rows.length; j++) rows.push({ to: A.rows[j].address, amt: A.rows[j].amount, st: '未执行', cls: 'muted', detail: '前面失败后已停止' }); render(); }
     logLine(`空投转账${real ? '' : '模拟'}结束：成功 ${ok} · 失败 ${fail} · 跳过 ${skip} · 共 ${A.rows.length}${stopped ? '，已中途停止' : ''}`);
     if (!real) {
