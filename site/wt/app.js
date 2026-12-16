@@ -1,8 +1,8 @@
 import * as ethers from './vendor/ethers.min.js';
 import { createEngine } from './engine.js?v=656f2132';
-import { createRandSub } from './randsub.js?v=ca3a4288';
-import { createBulk } from './bulk.js?v=b083d8f3';
-import { createAirdrop } from './airdrop.js?v=fc9f575f';
+import { createRandSub } from './randsub.js?v=f6fd6910';
+import { createBulk } from './bulk.js?v=0a9132b1';
+import { createAirdrop } from './airdrop.js?v=94ba943f';
 import { createProgress } from './progress.js?v=ec18ff0d';
 
 const $ = id => document.getElementById(id);
@@ -175,7 +175,7 @@ function importSecret() {
       if (!ethers.Mnemonic.isValidMnemonic(raw)) throw new Error('助记词无效（检查单词拼写与数量）');
       w = { type: 'mnemonic', mnemonic: raw, prefix, count: 0, start: 1 };
     }
-    $('secretInput').value = '';
+    $('secretInput').value = ''; S.showImport = false;
     S.selected.clear(); S.balances = {};
     applyWallet(w);
     const typ = w.type === 'mnemonic' ? '助记词' : w.type === 'xprv' ? 'xprv' : '单私钥（不能派生子地址）';
@@ -185,6 +185,8 @@ function importSecret() {
 }
 function renderMaster() {
   const card = $('masterCard'); if (card) card.hidden = !S.master;
+  const imp = $('importCard'); if (imp) imp.hidden = !!S.master && !S.showImport;
+  const sw = $('btnSwitchWallet'); if (sw) sw.textContent = S.showImport ? '收起导入框' : '更换钱包';
   if (!S.master) return;
   const w = S.wallet;
   const canDerive = w.type === 'mnemonic' || w.type === 'xprv';
@@ -192,12 +194,9 @@ function renderMaster() {
     ? '当前是单私钥导入，无法按 HD 路径派生子地址。要得到可重复的子地址，请导入助记词或 xprv。'
     : `主钱包路径 ${esc(w.prefix)}/0。子地址按同一前缀确定性派生：重新导入同一${w.type === 'xprv' ? 'xprv' : '助记词'}、填相同起始序号和数量，地址不变，可继续归集。`;
   const list = S.children.length
-    ? `<div class="tablewrap" style="max-height:240px"><table><tr><th>序号</th><th>路径</th><th>地址</th></tr>` +
-      (canDerive ? `<tr><td>0</td><td class="mono">${esc(w.prefix)}/0</td><td class="addr">${explorerAddr(S.master.address)}</td></tr>` : '') +
-      S.children.map(c => `<tr><td>${c.index}</td><td class="mono">${esc(c.path)}</td><td class="addr">${explorerAddr(c.address)}</td></tr>`).join('') +
-      `</table></div>`
-    : (canDerive ? '<p class="hint">还没有派生子地址。填写起始序号和数量后点「按路径派生子地址」。</p>' : '');
-  $('masterInfo').innerHTML = `<div>地址：<span class="mono">${explorerAddr(S.master.address)}</span></div><div class="hint">${typHint}</div>${list}`;
+    ? `<p class="muted">已派生 ${S.children.length} 个子地址（序号 ${S.children[0].index}–${S.children[S.children.length - 1].index}），完整列表和余额在下面。</p>`
+    : (canDerive ? '<p class="hint" id="noKids">还没有派生子地址。填写起始序号和数量后点「按路径派生子地址」。</p>' : '');
+  $('masterInfo').innerHTML = `<div>地址：<span class="mono">${explorerAddr(S.master.address)}</span></div><p class="hint">${typHint}</p>${list}`;
   const der = $('deriveRow'); if (der) der.hidden = !canDerive;
   const pkNote = $('pkNoDerive'); if (pkNote) pkNote.hidden = canDerive;
   const box = $('childMnemonicBox'); if (box) box.hidden = true;
@@ -306,7 +305,7 @@ function renderWalletTable() {
   $('walletTable').querySelectorAll('input[data-addr]').forEach(i => i.onchange = () => { i.checked ? S.selected.add(i.dataset.addr) : S.selected.delete(i.dataset.addr); updateSel(); });
   updateSel();
 }
-function updateSel() { $('selCount').textContent = `已勾选 ${selectedWallets().length} / ${allWallets().length}`; }
+function updateSel() { const t = `已勾选 ${selectedWallets().length} / ${allWallets().length}`; $('selCount').textContent = t; const top = $('selCountTop'); if (top) top.textContent = allWallets().length ? t : ''; }
 
 // ---------------- 批量转账 ----------------
 function renderTransferTokens() {
@@ -318,7 +317,7 @@ function renderTransferTokens() {
 function transferPlan() {
   if (!S.master) throw new Error('请先导入主钱包');
   const targets = selectedWallets().filter(w => w.address !== S.master.address);
-  if (!targets.length) throw new Error('请在「② 钱包列表」勾选至少一个子钱包作为接收方');
+  if (!targets.length) throw new Error('请在「钱包」板块的列表勾选至少一个子钱包作为接收方');
   const items = [];
   $('transferTokens').querySelectorAll('.tokrow').forEach(r => {
     if (!r.querySelector('input[type=checkbox]').checked) return;
@@ -420,7 +419,7 @@ async function sendTransfer() {
 function sweepChildren() {
   if (!S.master) throw new Error('请先导入主钱包');
   const kids = selectedWallets().filter(w => w.address !== S.master.address);
-  if (!kids.length) throw new Error('请在「② 钱包列表」勾选至少一个子钱包');
+  if (!kids.length) throw new Error('请在「钱包」板块的列表勾选至少一个子钱包');
   return kids;
 }
 async function previewSweep(silent) {
@@ -576,7 +575,7 @@ function renderDapp() {
   const d = dapp(); if (!d) { $('dappTitle').textContent = '没有 Dapp 配置'; return; }
   $('dappTitle').textContent = d.name;
   const ck = d.chain && S.chains[d.chain] ? d.chain : S.chainKey;
-  $('dappInfo').innerHTML = `网址：<a href="${esc(d.url)}" target="_blank" rel="noreferrer">${esc(d.url)}</a> · 链：${esc(S.chains[ck]?.name)} · 登录方式：${esc(d.login?.type || 'none')}<br>${esc(d.notes || '')}`;
+  $('dappInfo').innerHTML = `网址：<a href="${esc(d.url)}" target="_blank" rel="noreferrer">${esc(d.url)}</a> · 链：${esc(S.chains[ck]?.name)} · 登录方式：${esc(d.login?.type || 'none')}${d.notes ? `<details class="hint fold"><summary>说明</summary>${esc(d.notes)}</details>` : ''}`;
   const vals = S.varVals[d.id] ||= {};
   $('dappVars').innerHTML = (d.vars || []).map(v => {
     const cur = vals[v.key] ?? v.default ?? '';
@@ -602,7 +601,7 @@ async function pool(items, n, fn) { let i = 0; await Promise.all(Array.from({ le
 
 async function batchLogin() {
   const d = dapp(); if (!d) return;
-  const ws = selectedWallets(); if (!ws.length) return alert('请先在「② 钱包列表」勾选钱包');
+  const ws = selectedWallets(); if (!ws.length) return alert('请先在「钱包」板块的列表勾选钱包');
   const ck = dappChainKey(d);
   if (!await confirmDialog('批量签名登录', `<p>Dapp：<b>${esc(d.name)}</b>，钱包数：<b>${ws.length}</b></p><p>每个钱包会用私钥在本地对登录文案签名（链下，不花 gas、不授权资产），然后通过本站同源代理（只转发登录与 /api/me，不记录）把签名提交给 Dapp 的登录接口：<br><span class="mono">${esc(d.login?.request?.url || '无')}</span></p><p class="hint">请只对你信任的 Dapp 登录。签名内容会在结果里显示。</p>`, { okText: '开始登录' })) return;
   const auth = S.auth[d.id] ||= {};
@@ -688,7 +687,7 @@ function topupInputs() { return { on: !!$('topupOn')?.checked, bnb: ($('topupBnb
 function toggleTopup() { const on = !!$('topupOn')?.checked; $('topupRow').hidden = !on; $('topupHint').hidden = !on; }
 async function buildTopup(d, a, ws, ck, vals) {
   const I = topupInputs(); if (!I.on) return null;
-  if (!S.master) throw new Error('勾选了「从主钱包补足」，请先在「① 钱包导入」导入主钱包');
+  if (!S.master) throw new Error('勾选了「从主钱包补足」，请先在「钱包」板块导入主钱包');
   const p = provider(ck), c = d.contracts || {};
   const kids = ws.filter(w => w.address.toLowerCase() !== S.master.address.toLowerCase());
   const nTx = Math.max(1, a.steps.filter(s => ['call', 'approve'].includes(s.type)).length);
@@ -761,7 +760,7 @@ async function batchAction() {
   touch();
   const d = dapp(); if (!d) return;
   const a = (d.actions || []).find(x => x.id === $('actionSel').value); if (!a) return alert('没有可执行的动作');
-  const ws = selectedWallets(); if (!ws.length) return alert('请先在「② 钱包列表」勾选钱包');
+  const ws = selectedWallets(); if (!ws.length) return alert('请先在「钱包」板块的列表勾选钱包');
   const ck = dappChainKey(d);
   const vals = S.varVals[d.id] || {};
   const chainAct = isChainAction(a);
@@ -985,12 +984,32 @@ function setMode(m) {
   $('modeBanner').className = 'banner ' + m;
   $('modeBanner').textContent = m === 'sim' ? '当前为模拟模式：所有转账 / 下单只做 estimateGas 和 eth_call，不会广播任何交易。' : '⚠️ 真实模式：转账 / 下单会广播真实交易，每次执行前都会要求输入“确认”。';
 }
-function bindUI() {
-  document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => {
-    document.querySelectorAll('.tabs button').forEach(x => x.classList.toggle('active', x === b));
-    document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + b.dataset.tab));
-    if (b.dataset.tab === 'transfer') { previewTransfer(true); }
+// 板块分组：一个按钮可显示多个 section（data-show），或带子切换（data-sub="id:名称 id:名称"）
+function showGroup(b, sub) {
+  document.querySelectorAll('#wtabs button').forEach(x => x.classList.toggle('active', x === b));
+  const seg = $('subtabs'); let ids;
+  if (b.dataset.sub) {
+    const subs = b.dataset.sub.split(' ').reduce((a, t) => { if (t.includes(':')) a.push(t.split(':')); else a[a.length - 1][1] += ' ' + t; return a; }, []);
+    sub = sub || b._sub || subs[0][0]; b._sub = sub; ids = [sub];
+    seg.innerHTML = subs.map(([k, n]) => `<button data-k="${k}" class="${k === sub ? 'active' : ''}">${esc(n)}</button>`).join('');
+    seg.querySelectorAll('button').forEach(x => x.onclick = () => showGroup(b, x.dataset.k));
+    seg.hidden = false;
+  } else { ids = (b.dataset.show || b.dataset.tab).split(' '); seg.hidden = true; seg.innerHTML = ''; }
+  document.querySelectorAll('main > .tab').forEach(t => t.classList.toggle('active', ids.includes(t.id.slice(4))));
+  if (ids.includes('transfer')) previewTransfer(true);
+  window.scrollTo({ top: 0 });
+}
+// 长说明默认收起：没有 id 的 p.hint 超过 60 字时，包成「说明」折叠（动态渲染的也处理）
+function foldHints(root) {
+  (root.querySelectorAll ? root.querySelectorAll('p.hint:not([id])') : []).forEach(p => {
+    if (p.closest('details') || p.closest('.modal') || p.textContent.trim().length < 60) return;
+    const d = document.createElement('details'); d.className = 'hint fold';
+    const sm = document.createElement('summary'); sm.textContent = '说明'; d.appendChild(sm);
+    p.replaceWith(d); d.appendChild(p);
   });
+}
+function bindUI() {
+  document.querySelectorAll('#wtabs button').forEach(b => b.onclick = () => showGroup(b));
   $('modeSel').onchange = async e => {
     if (e.target.value === 'real') {
       const ok = await confirmDialog('切换到真实模式', '<p class="err">真实模式下，转账和下单会广播真实交易，花费真实资产，无法撤销。建议先用模拟模式确认全部步骤通过，并用小额钱包测试。</p>', { requireType: true, okText: '切换' });
@@ -1013,6 +1032,9 @@ function bindUI() {
   if ($('btnExportAddr')) $('btnExportAddr').onclick = () => exportCsv(false);
   const wipeKeys = () => { if (confirm('清除内存中的密钥和助记词？已保存的地址列表会保留。')) wipe('手动清除'); };
   $('btnForget').onclick = wipeKeys;
+  $('btnSwitchWallet').onclick = () => { S.showImport = !S.showImport; renderMaster(); if (S.showImport) $('secretInput').focus(); };
+  foldHints(document.querySelector('main'));
+  new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => n.nodeType === 1 && foldHints(n.matches?.('p.hint') ? n.parentNode : n)))).observe(document.querySelector('main'), { childList: true, subtree: true });
   if ($('btnWipeKeys')) $('btnWipeKeys').onclick = wipeKeys;
   if ($('btnDelAddrs')) $('btnDelAddrs').onclick = deleteSavedAddrs;
 

@@ -47,3 +47,47 @@ a{color:var(--pri)}pre#log{white-space:pre-wrap;max-height:70vh;overflow:auto}
 .prog.good .prog-bar i{background:var(--green)}.prog.bad .prog-bar i{background:var(--red)}
 .prog-now{word-break:break-all}.prog-follow{margin-top:6px}
 tr.cur td{background:rgba(80,150,255,.18)}
+/* 界面整理（2026-12）：分组板块、子切换、折叠说明、手机排版 */
+.tabs.wtabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;gap:6px;padding:8px 12px 4px;max-width:1100px;margin:0 auto}
+.tabs.wtabs::-webkit-scrollbar{display:none}
+.tabs.wtabs button{flex:0 0 auto;border-radius:999px;padding:8px 16px;font-weight:600;color:rgba(255,255,255,.7)}
+.tabs.wtabs button.active{color:#fff;box-shadow:0 0 16px rgba(59,130,246,.35),inset 0 1px 0 rgba(255,255,255,.2)}
+.seg{display:flex;gap:4px;max-width:1100px;margin:6px auto 0;padding:3px;background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:12px;width:calc(100% - 24px)}
+.seg button{flex:1;border:0;background:transparent;box-shadow:none;border-radius:9px;padding:7px 8px;color:rgba(255,255,255,.65)}
+.seg button.active{background:rgba(80,150,255,.3);color:#fff}
+details.fold>summary,details.card>summary{cursor:pointer;list-style:none;user-select:none}
+details.fold>summary::-webkit-details-marker,details.card>summary::-webkit-details-marker{display:none}
+details.fold>summary::before,details.card>summary::before{content:'▸ ';color:var(--mut)}
+details.fold[open]>summary::before,details.card[open]>summary::before{content:'▾ '}
+details.hint.fold{margin:6px 0}details.hint.fold>summary{color:var(--pri);font-size:13px}
+details.hint.fold>p{margin:6px 0 0}
+details.banner.fold>p{margin:8px 0 0;font-weight:400;font-size:13px}
+.card.slim{padding:8px 14px}.card.slim .row{margin:0}
+.card h3{font-size:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+button{min-height:34px}
+button.primary{font-weight:600}
+button.danger{font-weight:600}
+.banner{font-size:13px}
+@media (max-width:640px){
+  body{font-size:15px}
+  .top{padding:8px 10px}
+  .brand small{display:none}
+  .topctl{display:grid;grid-template-columns:1fr 1fr;gap:6px;width:100%}
+  .topctl label{display:flex;flex-direction:column;gap:2px;font-size:11px;color:var(--mut)}
+  .topctl select{width:100%;font-size:14px;color:var(--text)}
+  .topctl .pill{justify-self:start}
+  main{padding:4px 8px 20px}
+  .card{padding:12px;border-radius:18px}
+  .row{gap:6px}
+  .row label{display:flex;flex-wrap:wrap;align-items:center;gap:4px;max-width:100%}
+  input[size],select{max-width:100%}
+  .row>button{flex:1 1 auto}
+  .var label{min-width:0;display:block}
+  .row label:has(>input[type=checkbox]){flex-wrap:nowrap;align-items:flex-start}
+  .row label>input[type=checkbox]{flex:none;margin-top:3px}
+  .modalbox{width:100%;max-height:90vh;border-radius:18px;padding:14px}
+}
+[hidden]{display:none!important}
+.pill:empty{display:none}
+.card.bkflow:has(>h3 input[type=checkbox]:not(:checked))>:not(h3){display:none}
+.card.bkflow:has(>h3 input[type=checkbox]:not(:checked))>h3::after{content:"勾选后展开参数";margin-left:8px;font-size:12px;font-weight:400;color:var(--mut)}

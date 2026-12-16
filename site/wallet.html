@@ -4,7 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>钱包工具 · 无限量化</title>
-<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#000000"><link rel="stylesheet" href="/wt/wallet.css?v=17860fd4" />
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><meta name="theme-color" content="#000000"><link rel="stylesheet" href="/wt/wallet.css?v=22d74187" />
 <link rel="icon" href="/img/logo.webp" type="image/webp" />
 </head>
 <body>
@@ -16,37 +16,35 @@
     <label>Dapp <select id="dappSel"></select></label>
     <label class="mode">模式
       <select id="modeSel">
-        <option value="sim" selected>🧪 模拟（只 estimateGas / eth_call，不上链）</option>
-        <option value="real">⚠️ 真实（会广播交易）</option>
+        <option value="sim" selected>🧪 模拟（不上链）</option>
+        <option value="real">⚠️ 真实（会上链）</option>
       </select>
     </label>
-    <label>空闲自动清除密钥 <select id="autoWipeSel"><option value="0">关闭</option><option value="5">5 分钟</option><option value="15">15 分钟</option><option value="30">30 分钟</option><option value="60">60 分钟</option><option value="120">120 分钟</option></select></label><span id="idleLeft" class="pill"></span>
+    <label>闲置清密钥 <select id="autoWipeSel"><option value="0">关闭</option><option value="5">5 分钟</option><option value="15">15 分钟</option><option value="30">30 分钟</option><option value="60">60 分钟</option><option value="120">120 分钟</option></select></label><span id="idleLeft" class="pill"></span>
     <span id="lockState" class="pill"></span>
   </div>
 </header>
-<div class="banner warnbig"><b>⚠️ 安全提醒：</b>在这里输入的私钥/助记词，只在「本站 + Cloudflare 账号」都安全时才安全——任何能改动本站代码的人（含 Cloudflare 账号被盗）都可能窃取。请只放小额资金的测试钱包，不要放主力资产。
-</div>
-<div id="holdWarn" class="banner info">密钥提示：助记词/私钥只在本页内存，不写入浏览器存储、不上传；点「清除密钥」、关闭/刷新本页，或到了顶部设定的空闲时间（默认关闭），都会清除。已保存的地址不受影响。</div>
-<div class="banner info">TokenPlus 已切到正式版 tokenplus.pro（合约 2026-12-01 核对，支付 BSC USDT）。Dapp 后端登录只支持 TokenPlus 正式版（经本站同源代理 /tp-api，只转发登录和 /api/me）；其他 Dapp 的后端接口仍禁用。旧版测试（t1.cpf.today / uuuuu）仍可在 Dapp 下拉里选，但不能登录。</div>
+<details class="banner warnbig fold" id="safetyFold"><summary><b>⚠️ 只放小额测试钱包</b> · 私钥只在本页内存 <span class="muted">（点开看说明）</span></summary>
+<p>在这里输入的私钥/助记词，只在「本站 + Cloudflare 账号」都安全时才安全——任何能改动本站代码的人（含 Cloudflare 账号被盗）都可能窃取。请只放小额资金的测试钱包，不要放主力资产。</p>
+<p id="holdWarn">助记词/私钥只在本页内存，不写入浏览器存储、不上传；点「清除密钥」、关闭/刷新本页，或到了顶部设定的空闲时间（默认关闭），都会清除。已保存的地址不受影响。</p>
+<p>TokenPlus 已切到正式版 tokenplus.pro（合约 2026-12-01 核对，支付 BSC USDT）。Dapp 后端登录只支持 TokenPlus 正式版（经本站同源代理 /tp-api，只转发登录和 /api/me）；其他 Dapp 的后端接口仍禁用。旧版测试（t1.cpf.today / uuuuu）仍可在 Dapp 下拉里选，但不能登录。</p>
+</details>
 <div id="modeBanner" class="banner sim">当前为模拟模式：所有转账 / 下单只做 estimateGas 和 eth_call，不会广播任何交易。</div>
 
-<nav class="tabs wtabs">
-  <button data-tab="wallet" class="active">① 钱包导入</button>
-  <button data-tab="balances">② 钱包列表 / 余额</button>
-  <button data-tab="transfer">③ 批量转账 / 归集</button>
-  <button data-tab="dapp">④ Dapp 登录 + 下单</button>
-  <button data-tab="generic">⑤ 通用合约调用</button>
-  <button data-tab="config">⑥ Dapp 配置</button>
-  <button data-tab="rand">⑦ 随机认购</button>
-  <button data-tab="bulk">⑧ 批量计划（模拟真人）</button>
-  <button data-tab="log">日志</button>
+<nav class="tabs wtabs" id="wtabs">
+  <button data-tab="wallet" data-show="wallet balances" class="active">钱包</button>
+  <button data-tab="transfer">转账 / 归集</button>
+  <button data-tab="dapp">认购 / 领取</button>
+  <button data-tab="bulk" data-sub="rand:随机认购 bulk:批量计划（模拟真人）">批量认购</button>
+  <button data-tab="tools" data-sub="generic:通用合约调用 config:Dapp 配置 log:日志">工具</button>
 </nav>
+<div class="seg" id="subtabs" hidden></div>
 
 <main>
 <!-- ① 钱包导入 -->
 <section id="tab-wallet" class="tab active">
-  <div class="card">
-    <h3>绑定 HD 主钱包</h3>
+  <div class="card" id="importCard">
+    <h3>导入主钱包</h3>
     <p class="hint"><b>子地址从你导入的助记词或 xprv 按固定路径派生</b>，不是随机生成。默认路径 <span class="mono">m/44'/60'/0'/0/i</span>（可改前缀）。主钱包是 /0，子地址是你指定的起始序号起连续若干个。<br>
       没有自动清除：密钥留在内存直到你手动点「清除密钥」或关闭/刷新页面。<b>重新导入同一组助记词、填入相同起始序号和数量，会得到完全相同的地址</b>，可以继续归集或链式绑定。已保存的地址列表不会随密钥一起被清除。<br>
       单个私钥只能导入主钱包，不能派生子地址。</p>
@@ -58,7 +56,7 @@
     </div>
   </div>
   <div class="card" id="masterCard" hidden>
-    <h3>当前主钱包</h3>
+    <h3>主钱包</h3>
     <div id="masterInfo"></div>
     <div class="row" id="deriveRow">
       <label>起始序号 <input id="childStart" type="number" value="1" min="0" max="1000000" style="width:88px"></label>
@@ -66,27 +64,28 @@
       <button id="btnGenChildren" class="primary">按路径派生子地址</button>
       <button id="btnExportAddr">导出地址 CSV（不含私钥）</button>
       <button id="btnForget" class="danger">清除密钥</button>
+      <button id="btnSwitchWallet">更换钱包</button>
     </div>
     <p id="pkNoDerive" class="hint" hidden>单个私钥无法按 HD 路径确定性派生子地址。请改用助记词或 xprv。</p>
   </div>
-  <div class="card">
-    <h3>私钥只在内存</h3>
-    <p class="hint">本页<b>不会保存</b>私钥或助记词（不写磁盘、不上传）。已派生的<b>地址、序号、路径</b>会记在本浏览器里，自动清除、手动「清除密钥」或刷新页面都不会删掉它们。没有定时清除，请在任务跑完后手动点「清除密钥」。</p>
-    <div class="row">
+  <div class="card slim">
+    <div class="row"><span class="hint">私钥只在本页内存。任务跑完后记得点「清除密钥」；已派生的地址会记在本浏览器。</span>
       <button id="btnWipeKeys" class="danger">清除密钥</button>
       <button id="btnDelAddrs">删除已保存地址</button>
     </div>
   </div>
-  <div class="card" id="savedAddrCard" hidden>
-    <h3>已保存地址</h3>
+  <details class="card" id="savedAddrCard" hidden>
+    <summary><b>已保存地址</b> <span class="muted">（点开）</span></summary>
     <p class="hint">仅公钥地址，不含私钥。清除密钥后仍保留，重新导入同一助记词即可继续操作。</p>
     <div class="tablewrap" style="max-height:280px"><table id="savedAddrTable"></table></div>
-  </div>
+  </details>
+  <div hidden></div>
 </section>
 
 <!-- ② 余额 -->
-<section id="tab-balances" class="tab">
+<section id="tab-balances" class="tab active">
   <div class="card">
+    <h3>钱包列表 / 余额 <span class="pill" id="selCountTop"></span></h3>
     <div class="row">
       <span>显示代币：</span><span id="tokenChecks"></span>
       <input id="customToken" placeholder="自定义代币合约地址 0x…" size="44">
@@ -106,7 +105,7 @@
 <section id="tab-transfer" class="tab">
   <div class="card">
     <h3>主钱包 → 已勾选的子钱包 批量转账</h3>
-    <p class="hint">在「② 钱包列表」里勾选接收的子钱包（主钱包本身会被忽略）。勾选要转的币种并填写<b>每个子钱包</b>收到的数量。交易按顺序逐笔发送并自动管理 nonce。</p>
+    <p class="hint">在「钱包」板块的列表里勾选接收的子钱包（主钱包本身会被忽略）。勾选要转的币种并填写<b>每个子钱包</b>收到的数量。交易按顺序逐笔发送并自动管理 nonce。</p>
     <div id="transferTokens"></div>
     <div class="row">
       <button id="btnPreview" class="primary">预览（汇总 + Gas 估算）</button>
@@ -117,7 +116,7 @@
   </div>
   <div class="card">
     <h3>一键归集（子钱包 → 主钱包）</h3>
-    <p class="hint">把「② 钱包列表」里<b>已勾选的子钱包</b>中，当前链代币列表（含自定义代币）里<b>全部非零余额</b>转回主钱包；代币先转，原生币（BNB / ETH）最后转，并按 <span class="mono">gasPrice × gasLimit</span> 精确预留 gas（gasLimit = 预估值 + 20%，与实际上链时一致）。零余额跳过。<br>
+    <p class="hint">把「钱包」板块的列表里<b>已勾选的子钱包</b>中，当前链代币列表（含自定义代币）里<b>全部非零余额</b>转回主钱包；代币先转，原生币（BNB / ETH）最后转，并按 <span class="mono">gasPrice × gasLimit</span> 精确预留 gas（gasLimit = 预估值 + 20%，与实际上链时一致）。零余额跳过。<br>
     若子钱包有代币但原生币不够付 gas，可勾选由主钱包先补 gas（预览里会列出补齐金额）。</p>
     <div class="row">
       <label><input type="checkbox" id="sweepTopup" checked> 余额不足时由主钱包先补 gas</label>
@@ -136,7 +135,7 @@
     <div id="dappInfo" class="hint"></div>
     <div id="dappVars"></div>
     <div id="chainBindOpts" hidden>
-      <p class="hint">链式绑定按「② 钱包列表」的勾选顺序执行（必须逐个，不等待收据不能绑下一个）。每个钱包的推荐人默认是上一个钱包；第一个用下面选的推荐人。若推荐人尚未认购，会停止并提示。</p>
+      <p class="hint">链式绑定按「钱包」板块的列表的勾选顺序执行（必须逐个，不等待收据不能绑下一个）。每个钱包的推荐人默认是上一个钱包；第一个用下面选的推荐人。若推荐人尚未认购，会停止并提示。</p>
       <div class="row">
         <label>第一个（或统一）推荐人
           <select id="inviterSrc">
@@ -149,7 +148,7 @@
     </div>
 
     <div id="topupOpts">
-      <label><input type="checkbox" id="topupOn"> 执行前从 ① 主钱包补足（每个钱包只补差额，余额够就不转）</label>
+      <label><input type="checkbox" id="topupOn"> 执行前从主钱包补足（每个钱包只补差额，余额够就不转）</label>
       <div class="row" id="topupRow" hidden>
         <label>BNB（gas）补到 <input id="topupBnb" autocomplete="off" spellcheck="false" placeholder="不填 = 按当前 gas 价自动估算" size="22"></label>
         <label>代币 <select id="topupTok">
@@ -169,7 +168,7 @@
       <button id="btnRunAction" class="danger">批量执行动作</button>
     </div>
     <p class="hint">登录只是链下签名（不花 gas），获取的 token 只保存在本页内存。下单动作的链上步骤在模拟模式下只做 estimateGas；注意模拟时后一步可能依赖前一步（例如授权后才能认购），所以后续步骤出现“授权不够/未绑定”属于预期。</p>
-    <p class="hint">领取：在动作里选「批量领取…」。每个钱包先读待领数量，为 0 的自动跳过；领到的币留在各自钱包里，需要的话用「③ 归集」转回主钱包。可以先选「只读：查看待领取」看看每个钱包有多少。TPES 还没上线，上线后再加。</p>
+    <p class="hint">领取：在动作里选「批量领取…」。每个钱包先读待领数量，为 0 的自动跳过；领到的币留在各自钱包里，需要的话用「转账 / 归集」转回主钱包。可以先选「只读：查看待领取」看看每个钱包有多少。TPES 还没上线，上线后再加。</p>
     <div class="tablewrap"><table id="dappResult"></table></div>
   </div>
 </section>
@@ -229,7 +228,7 @@
       <label>派生路径前缀 <input id="rsPrefix" autocomplete="off" spellcheck="false" value="m/44'/60'/0'/0" size="18"></label>
       <button id="rsImport" class="primary">导入账号</button>
     </div>
-    <div class="row"><label><input type="checkbox" id="rsUseMaster"> 用 ① 导入的主钱包出资（转 U 和 gas 都从主钱包出；推荐人仍是本板块 /0）</label></div>
+    <div class="row"><label><input type="checkbox" id="rsUseMaster"> 用「钱包」板块导入的主钱包出资（转 U 和 gas 都从主钱包出；推荐人仍是本板块 /0）</label></div>
     <div id="rsAcct"></div>
     <div id="rsResume" class="hint"></div>
   </div>
@@ -289,6 +288,6 @@
   </div>
 </div>
 <nav class="dock" id="dock"></nav>
-<script src="/wt/notice.js?v=f558af77" integrity="sha384-+AHI9jOPaH1glypzWOITSsi5vvFNucwY+A7fp4vvKe8S3U379D6o5W4DwB2OhzNx" crossorigin="anonymous"></script><script type="module" src="/wt/app.js?v=1144184a" integrity="sha384-zm7KUxnv4QVunKSrI1JA791Bsrc6bwZkQhVVDS94zI6IRhBIpShXeQ+oanyfy87j" crossorigin="anonymous"></script><script src="/wt/dock.js?v=a8e9aedd" integrity="sha384-CzYzbOYcZQArA9lgG61okxOGJZmDa6NoNLg/spgYkXyFpbCKx8gPklbU5/PZCNvA" crossorigin="anonymous"></script>
+<script src="/wt/notice.js?v=f558af77" integrity="sha384-+AHI9jOPaH1glypzWOITSsi5vvFNucwY+A7fp4vvKe8S3U379D6o5W4DwB2OhzNx" crossorigin="anonymous"></script><script type="module" src="/wt/app.js?v=b2f16653" integrity="sha384-fT16sd3fcXZsT/XRh3CGBkp5sglwsCGbZe0p/ggSFthRvWkhpCK6gafX5YR9ZpAM" crossorigin="anonymous"></script><script src="/wt/dock.js?v=a8e9aedd" integrity="sha384-CzYzbOYcZQArA9lgG61okxOGJZmDa6NoNLg/spgYkXyFpbCKx8gPklbU5/PZCNvA" crossorigin="anonymous"></script>
 </body>
 </html>
