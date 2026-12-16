@@ -737,7 +737,7 @@ function topupHtml(T) {
 async function runTopup(T, pg) {
   const p = provider(T.ck); const master = S.master.connect(p);
   const ctx = { wallet: master, mode: S.mode, chainId: S.chains[T.ck].chainId, scope: {}, onPhase: t => pg.phase(t) };
-  const res = {}; let k = 0, okAll = true;
+  const res = {}, fail = new Set(); let k = 0, okAll = true;
   pg.start(T.count, S.mode === 'real' ? '主钱包补足中' : '主钱包补足模拟中');
   for (const r of T.rows) {
     const parts = [];
@@ -745,7 +745,7 @@ async function runTopup(T, pg) {
       pg.at(++k, `${label} → ${r.w.label} ${short(r.w.address)}`);
       const x = await E.sendOrSim(ctx, tx, `主钱包补足 ${label} → ${r.w.address}`);
       parts.push(`<div class="${x.status === 'ok' ? 'ok' : 'err'}">主钱包补 ${esc(label)}：${esc(x.status === 'ok' ? (S.mode === 'real' ? '已到账' : '模拟通过') : '失败')}${x.tx ? ' ' + explorerTx(x.tx, T.ck) : ''} <span class="muted">${esc(x.detail || '')}</span></div>`);
-      if (x.status !== 'ok') okAll = false;
+      if (x.status !== 'ok') { okAll = false; fail.add(r.w.address.toLowerCase()); }
       return x.status === 'ok';
     };
     if (r.needT > 0n && !(await one(`${ethers.formatUnits(r.needT, T.tok.decimals)} ${T.tok.symbol}`, { to: T.tok.address, data: E.ERC20.encodeFunctionData('transfer', [r.w.address, r.needT]), value: 0n })) && S.mode === 'real') { res[r.w.address.toLowerCase()] = parts.join(''); break; }
@@ -754,7 +754,7 @@ async function runTopup(T, pg) {
     else res[r.w.address.toLowerCase()] = '<div class="muted">余额够，主钱包没有转</div>';
   }
   pg.end(okAll ? `主钱包补足${S.mode === 'real' ? '完成' : '模拟通过'}，共 ${T.count} 笔` : '主钱包补足有失败，见下表', okAll ? 'ok' : 'err');
-  return { ok: okAll, res };
+  return { ok: okAll, res, fail };
 }
 
 async function batchAction() {
@@ -802,7 +802,7 @@ async function batchAction() {
   if (topup && topup.count) {
     render();
     const T = await runTopup(topup, pg);
-    rows.forEach(r => { r.top = T.res[r.w.address.toLowerCase()] || ''; });
+    rows.forEach(r => { r.top = T.res[r.w.address.toLowerCase()] || ''; r.topFail = T.fail.has(r.w.address.toLowerCase()); });
     if (S.mode === 'sim') S.topupSim = T.ok ? topup.sig : null;
     if (!T.ok && S.mode === 'real') {
       rows.forEach(r => Object.assign(r, { st: '未执行', cls: 'muted' })); render();
@@ -838,7 +838,7 @@ async function batchAction() {
       }
       Object.assign(r, { st: onlyDup ? '已认购过' : failed ? '失败' : simFail ? '模拟有回滚' : (S.mode === 'sim' ? '模拟通过' : '完成'), cls: failed ? 'err' : simFail ? 'warn' : 'ok', html: stepsHtml(steps, ck) + (ctx.simNote ? `<div class="hint">${esc(ctx.simNote)}</div>` : ''), _okSub: okSub });
     } catch (e) { Object.assign(r, { st: '失败', cls: 'err', html: esc(E.decodeErr(e)) }); }
-    finally { r.busy = false; tally(); }
+    finally { if (r.topFail) Object.assign(r, { st: '补足失败（' + (r.st || '') + '）', cls: 'err' }); r.busy = false; tally(); }
   };
   if (chainAct && chainPlan) {
     const assumed = new Set(); // addresses considered subscribed within this batch (after a successful/simulated subscribe)
