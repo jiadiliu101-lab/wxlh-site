@@ -575,7 +575,7 @@ function renderDapp() {
   const d = dapp(); if (!d) { $('dappTitle').textContent = '没有 Dapp 配置'; return; }
   $('dappTitle').textContent = d.name;
   const ck = d.chain && S.chains[d.chain] ? d.chain : S.chainKey;
-  $('dappInfo').innerHTML = `网址：<a href="${esc(d.url)}" target="_blank" rel="noreferrer">${esc(d.url)}</a> · 链：${esc(S.chains[ck]?.name)} · 登录方式：${esc(d.login?.type || 'none')}<br>${esc(d.notes || '')}`;
+  $('dappInfo').innerHTML = `网址：<a href="${esc(d.url)}" target="_blank" rel="noreferrer">${esc(d.url)}</a> · 链：${esc(S.chains[ck]?.name)} · 登录方式：${esc(d.login?.type || 'none')}${d.notes ? `<details class="hint fold"><summary>说明</summary>${esc(d.notes)}</details>` : ''}`;
   const vals = S.varVals[d.id] ||= {};
   $('dappVars').innerHTML = (d.vars || []).map(v => {
     const cur = vals[v.key] ?? v.default ?? '';
