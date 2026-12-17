@@ -82,8 +82,8 @@ export function createBulk(d) {
   </div>
   <div class="card" id="bkRegCard">
     <h3>注册计划（可单独运行）</h3>
-    <p class="hint">只做「（入金 →）绑定推荐人（→ 归集）」。只需填注册钱包总量，地址自动挑未注册的。先「生成注册预览」看地址、推荐人、时间，再「模拟注册」，通过后「执行注册（真实）」需输入「确认」。已绑定的地址自动跳过。完整计划共用这里的推荐人、绑定方式和批量注册间隔。</p>
-    <div class="row">${inp('reg_count', '本次注册钱包总量', { w: 90, step: '1', ph: '必填' })}<span class="hint">自动从第 1 个子地址往后找，跳过已注册的，挑出这么多个未注册的地址。</span></div>
+    <p class="hint">只做「（入金 →）绑定推荐人（→ 归集）」。只需填开始序号和注册钱包总量，地址自动从开始序号往后挑未注册的。先「生成注册预览」看地址、推荐人、时间，再「模拟注册」，通过后「执行注册（真实）」需输入「确认」。已绑定的地址自动跳过。完整计划共用这里的推荐人、绑定方式和批量注册间隔。</p>
+    <div class="row">${inp('reg_idxStart', '从第几号钱包开始找', { w: 90, step: '1', ph: '留空=1' })}${inp('reg_count', '本次注册钱包总量', { w: 90, step: '1', ph: '必填' })}<span class="hint">从这个序号往后找，跳过已注册的，挑出这么多个未注册的地址。前面已经注册过的，填后面的序号就不用再从 1 号扫一遍；这个序号会记在本机，下次进来还在。</span><span id="bkRegNext" class="hint"></span></div>
     <div class="row">${inp('reg_root', '推荐人 / 根地址（留空=出资账号）', { type: 'text', w: 330, ph: '0x…' })}${sel('reg_mode', '绑定方式', [['fixed', '全部绑到这个推荐人下面'], ['chain', '链式：第 1 个绑推荐人，之后每个绑在上一个下面']])}</div>
     <div class="row">${rng2('reg', '批量注册间隔（注册完一个地址，到开始注册下一个地址之间等待，范围内随机）', '秒', ['必填', '必填'])}</div>
     <div class="row">${chk('reg_fund', '注册前由出资账号转入 BNB 付 gas（补足到下面的数量；注册不需要 USDT）')}${inp('reg_fundBnb', '每地址 BNB', { w: 90, ph: '入金时必填' })}${rng2('reg_fw', '入金后等待', '秒', ['入金时必填', '入金时必填'])}</div>
@@ -180,13 +180,14 @@ export function createBulk(d) {
     const reg = parseRegShared(c);
     let idx;
     const want = num(c, 'reg_count', { req: true, min: 1, max: 1000, int: true, label: '本次注册钱包总量' }); idx = null; // 生成预览时自动挑未注册的子地址
+    const from = num(c, 'reg_idxStart', { min: 1, max: 1e6, int: true, label: '从第几号钱包开始找' }) ?? 1;
     const fund = !!c.reg_fund;
     const fundBnb = fund ? num(c, 'reg_fundBnb', { req: true, min: 0.000001, max: 1, label: '每地址 BNB' }) : null;
     const fw = fund ? range(c, 'reg_fw', '入金后等待', { req: true, min: 0, max: 86400 }) : [0, 0];
     const sweep = !!c.reg_sweep; const sweepTo = String(c.reg_sweepTo || '').trim();
     if (sweep && sweepTo && !ethers.isAddress(sweepTo)) throw new Error('归集地址格式不对');
     if (sweep && sweepTo && /^0x0{40}$/i.test(sweepTo)) throw new Error('归集地址不能是零地址');
-    return { ...reg, idx, want, fund, fundBnb, fundU: 0, fw, sweep, sweepTo: sweepTo ? ethers.getAddress(sweepTo) : '' };
+    return { ...reg, idx, want, from, fund, fundBnb, fundU: 0, fw, sweep, sweepTo: sweepTo ? ethers.getAddress(sweepTo) : '' };
   }
   function parse(c) {
     const p = {
@@ -663,17 +664,17 @@ export function createBulk(d) {
   // ---------- 注册计划（单独运行） ----------
   const RG = { plan: null, results: {}, simOk: null };
   const regSig = () => RG.plan && B.funder ? JSON.stringify({ f: B.funder.address, pay: payer() ? payer().address : '', t0: RG.plan.t0, i: RG.plan.rows.map(x => x.index), m: RG.plan.p.mode, r: RG.plan.p.root, b: RG.plan.p.fundBnb, sw: RG.plan.p.sweep ? (RG.plan.p.sweepTo || 'funder') : '' }) : '';
-  // 从第 1 个子地址往后扫（只读 isBound），挑出 want 个未注册的；最多扫 20000 个
-  async function pickUnbound(want) {
-    const out = []; let start = 1; const MAXI = 20000;
+  // 从开始序号 from（默认 1）往后扫（只读 isBound），挑出 want 个未注册的；每次最多扫 20000 个
+  async function pickUnbound(want, from = 1) {
+    const out = []; let start = from; const SPAN = 20000; const MAXI = from + SPAN - 1;
     while (out.length < want && start <= MAXI) {
-      const batch = Array.from({ length: 50 }, (_, i) => start + i);
+      const batch = Array.from({ length: Math.min(50, MAXI - start + 1) }, (_, i) => start + i);
       $('bkRegHint').textContent = `正在查找未注册的子地址：已查到第 ${start + 49} 个，找到 ${out.length}/${want}`;
       const m = await boundMap(batch);
       for (const ix of batch) { if (!m[ix]) out.push(ix); if (out.length >= want) break; }
       start += 50;
     }
-    if (out.length < want) throw new Error(`前 ${MAXI} 个子地址里只找到 ${out.length} 个未注册的`);
+    if (out.length < want) throw new Error(`第 ${from}–${MAXI} 号子地址里只找到 ${out.length} 个未注册的`);
     return out;
   }
   async function regGenerate() {
@@ -683,7 +684,7 @@ export function createBulk(d) {
       const q = parseRegStandalone(CFG); RG.bound = null;
       if (!B.root) throw new Error('请先导入账号（需要用助记词推出子地址，才能查哪些还没注册）');
       $('bkRegGen').disabled = true;
-      try { q.idx = await pickUnbound(q.want); } finally { $('bkRegGen').disabled = false; $('bkRegHint').textContent = ''; }
+      try { q.idx = await pickUnbound(q.want, q.from); } finally { $('bkRegGen').disabled = false; $('bkRegHint').textContent = ''; }
       let t = Date.now() + 30000; const rows = [];
       q.idx.forEach((index, k) => {
         const row = { index, refIdx: q.mode === 'chain' && k ? q.idx[k - 1] : null };
@@ -693,11 +694,12 @@ export function createBulk(d) {
       });
       RG.plan = { p: q, rows, t0: rows[0].tFund || rows[0].t }; RG.results = {}; RG.simOk = null;
       lsSet(K.reg, { plan: RG.plan, results: RG.results }); renderReg(); updateButtons(); $('bkRegPre').innerHTML = ''; refreshBound();
-      logLine(`注册计划：自动挑出 ${rows.length} 个未注册子地址（序号 ${q.idx[0]}–${q.idx[q.idx.length - 1]}）`);
+      logLine(`注册计划：从第 ${q.from} 号往后，自动挑出 ${rows.length} 个未注册子地址（序号 ${q.idx[0]}–${q.idx[q.idx.length - 1]}）`);
     } catch (e) { $('bkRegSummary').innerHTML = `<p class="err">生成失败：${esc(e.message)}</p>`; alert(e.message); }
   }
   const sweepDest = q => q.sweepTo || (B.funder ? (payer() ? payer().address : '主钱包（还没在「钱包」板块导入）') : '出资账号（导入后显示）');
   function renderReg() {
+    const nx = $('bkRegNext'); if (nx) nx.textContent = RG.plan && RG.plan.rows.length ? `上次的注册预览到第 ${Math.max(...RG.plan.rows.map(x => x.index))} 号，全部注册完后可从第 ${Math.max(...RG.plan.rows.map(x => x.index)) + 1} 号开始。` : '';
     const el = $('bkRegPlan'); if (!el) return;
     if (!RG.plan) { el.innerHTML = ''; $('bkRegSummary').innerHTML = ''; return; }
     const q = RG.plan.p, rows = RG.plan.rows, rootTxt = q.root ? short(q.root) : (B.funder ? short(B.funder.address) + (B.useMaster ? '（本板块 /0）' : '（出资账号）') : '出资账号');
