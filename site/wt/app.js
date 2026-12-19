@@ -1,5 +1,5 @@
 import * as ethers from './vendor/ethers.min.js';
-import { createEngine } from './engine.js?v=656f2132';
+import { createEngine } from './engine.js?v=6be04d6d';
 import { createRandSub } from './randsub.js?v=f6fd6910';
 import { createBulk } from './bulk.js?v=a8861f95';
 import { createAirdrop } from './airdrop.js?v=94ba943f';
@@ -74,7 +74,7 @@ const modeHtml = () => S.mode === 'real' ? '<p class="err"><b>⚠️ 真实模�
 
 // ---------------- 初始化 ----------------
 async function init() {
-  S.presets = await (await fetch('/wt/presets.json?v=d6ea20d5', { cache: 'no-store' })).json();
+  S.presets = await (await fetch('/wt/presets.json?v=67fe04fc', { cache: 'no-store' })).json();
   loadChains(); loadDapps();
   const ui = JSON.parse(localStorage.getItem(LS.ui) || '{}');
   if (ui.chainKey && S.chains[ui.chainKey]) S.chainKey = ui.chainKey;
