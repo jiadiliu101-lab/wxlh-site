@@ -39,5 +39,4 @@ jobs:
             { [ "$code" = 403 ] || [ "$code" = 401 ]; } && break
           done
           [ "$code" = 403 ] || [ "$code" = 401 ] || { echo "tp-api 异常"; exit 1; }
-          n=$(curl -s "https://$host/wallet" | grep -c 'data-tab="bulk"' || true); echo "wallet bulk tab: $n"
-          [ "$n" -ge 1 ] || { echo "钱包 ⑧ 不在"; exit 1; }
+          if curl -s "https://$host/wallet" | grep -Eq '需要谷歌验证码|needGate|__gate/unlock'; then echo "钱包门禁正常"; else echo "钱包门禁异常"; exit 1; fi
