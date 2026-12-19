@@ -20,6 +20,7 @@
         <option value="real">⚠️ 真实（会上链）</option>
       </select>
     </label>
+    <label>节点 <select id="rpcSel"><option value="free">免费</option><option value="paid">付费</option></select></label><span id="rpcState" class="pill"></span>
     <label>闲置清密钥 <select id="autoWipeSel"><option value="0">关闭</option><option value="5">5 分钟</option><option value="15">15 分钟</option><option value="30">30 分钟</option><option value="60">60 分钟</option><option value="120">120 分钟</option></select></label><span id="idleLeft" class="pill"></span>
     <span id="lockState" class="pill"></span>
   </div>
@@ -211,6 +212,16 @@
     <div id="cfgMsg" class="hint"></div>
   </div>
   <div class="card">
+    <h3>付费节点（BSC）</h3>
+    <p class="hint">默认走免费节点池（主节点限流自动轮换备用免费节点）。填好付费节点后，用页面顶部的「节点」下拉手动切到「付费」才走付费、切回「免费」立刻回免费池。地址只保存在本浏览器，页面上只显示域名。切换后，正在跑的批量任务从下一个钱包起改用新节点。</p>
+    <div class="row">
+      <input id="paidRpc" type="password" autocomplete="off" spellcheck="false" size="52" placeholder="https://lb.drpc.live/bsc/你的密钥">
+      <button id="paidRpcSave" class="primary">保存付费节点</button>
+      <button id="paidRpcClear">清除</button>
+      <span id="paidRpcInfo" class="hint"></span>
+    </div>
+  </div>
+  <div class="card">
     <h3>自定义链</h3>
     <p class="hint">可覆盖内置链的 RPC，或添加新链（JSON：{"key":{"name","chainId","symbol","rpc","explorer","tokens":[]}}）。</p>
     <textarea id="chainText" rows="8" class="mono" spellcheck="false"></textarea>
@@ -288,6 +299,6 @@
   </div>
 </div>
 <nav class="dock" id="dock"></nav>
-<script src="/wt/notice.js?v=f558af77" integrity="sha384-+AHI9jOPaH1glypzWOITSsi5vvFNucwY+A7fp4vvKe8S3U379D6o5W4DwB2OhzNx" crossorigin="anonymous"></script><script type="module" src="/wt/app.js?v=bc179695" integrity="sha384-sW04pMI29MnvNJFCYhjjVzI4Y6IbMSLgcuVl/iTfhLmW8hVC9/RcfTuYD4vpnotz" crossorigin="anonymous"></script><script src="/wt/dock.js?v=a8e9aedd" integrity="sha384-CzYzbOYcZQArA9lgG61okxOGJZmDa6NoNLg/spgYkXyFpbCKx8gPklbU5/PZCNvA" crossorigin="anonymous"></script>
+<script src="/wt/notice.js?v=f558af77" integrity="sha384-+AHI9jOPaH1glypzWOITSsi5vvFNucwY+A7fp4vvKe8S3U379D6o5W4DwB2OhzNx" crossorigin="anonymous"></script><script type="module" src="/wt/app.js?v=d38f75af" integrity="sha384-Zxw+/FPXXA8JyJUyiYbeZ/CdCVnIkHbeOl875UwcmxK9ML+R9CFnls6KTt747u7b" crossorigin="anonymous"></script><script src="/wt/dock.js?v=a8e9aedd" integrity="sha384-CzYzbOYcZQArA9lgG61okxOGJZmDa6NoNLg/spgYkXyFpbCKx8gPklbU5/PZCNvA" crossorigin="anonymous"></script>
 </body>
 </html>
