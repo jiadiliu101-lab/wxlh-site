@@ -8,7 +8,7 @@ import { createProgress } from './progress.js?v=ec18ff0d';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const short = a => a ? a.slice(0, 6) + '…' + a.slice(-4) : '';
-const LS = { dapps: 'hdtool.dapps', chains: 'hdtool.chains', enc: 'hdtool.wallet.enc', tokens: 'hdtool.tokens.', ui: 'hdtool.ui', addrs: 'hdtool.savedAddrs' };
+const LS = { dapps: 'hdtool.dapps', chains: 'hdtool.chains', enc: 'hdtool.wallet.enc', tokens: 'hdtool.tokens.', ui: 'hdtool.ui', addrs: 'hdtool.savedAddrs', rpcMode: 'hdtool.rpcMode', paidRpc: 'hdtool.paidRpc' };
 
 function logLine(msg) { const el = $('log'); el.textContent = `[${new Date().toLocaleTimeString()}] ${msg}\n` + el.textContent }
 
@@ -46,8 +46,11 @@ const S = {
 const chain = () => S.chains[S.chainKey];
 function provider(key = S.chainKey) {
   const c = S.chains[key];
-  const k = key + '|' + c.rpc;
-  if (!S.providers[k]) S.providers[k] = E.makeProvider([c.rpc, ...(c.rpcBackup || [])], c.chainId); // 免费节点池：主节点限流才轮到备用
+  const paid = paidRpcs()[key];
+  const usingPaid = rpcMode() === 'paid' && paid && c.rpc === paid;
+  const k = key + '|' + (usingPaid ? 'paid' : 'free') + '|' + c.rpc;
+  // 手动切付费：只走付费节点，立马生效；默认免费：免费节点池（主节点限流才轮到备用），不自动烧付费额度
+  if (!S.providers[k]) S.providers[k] = E.makeProvider(usingPaid ? [paid] : [c.rpc, ...(c.rpcBackup || [])], c.chainId);
   return S.providers[k];
 }
 const explorerTx = (h, key = S.chainKey) => `<a href="${S.chains[key].explorer}/tx/${h}" target="_blank" rel="noreferrer">${short(h)}</a>`;
@@ -82,15 +85,70 @@ async function init() {
   (chain().tokens || []).forEach(t => S.tokensOn.add(t.address.toLowerCase()));
   PG.transfer = createProgress($('transferResult').parentNode); PG.sweep = createProgress($('sweepResult').parentNode);
   PG.dapp = createProgress($('dappResult').parentNode); PG.generic = createProgress($('gResult').parentNode);
-  bindUI(); renderChainSel(); renderDappSel(); renderTokens(); renderDapp(); renderCfg(); updateLock(); renderSavedAddrs();
+  bindUI(); bindRpcUI(); renderChainSel(); renderDappSel(); renderTokens(); renderDapp(); renderCfg(); updateLock(); renderSavedAddrs(); renderRpcState();
   logLine('工具已就绪。私钥只保存在本页内存，不写入任何存储、不上传。');
 }
 function saveUi() { localStorage.setItem(LS.ui, JSON.stringify({ chainKey: S.chainKey, dappId: S.dappId })); }
+// ---------------- 免费 / 付费节点 ----------------
+// 付费节点地址存在 LS.paidRpc（{链: 地址}，只存本浏览器，页面只显示域名），模式存在 LS.rpcMode（'free' | 'paid'，默认 free）。
+// 免费模式用内置 / 自定义链 rpc + rpcBackup 免费节点池；付费模式只用付费地址（见 provider()）。
+const readJson = (k, d) => { try { return JSON.parse(localStorage.getItem(k) || '') ?? d; } catch { return d; } };
+const paidRpcs = () => readJson(LS.paidRpc, {}) || {};
+const rpcMode = () => localStorage.getItem(LS.rpcMode) === 'paid' ? 'paid' : 'free';
+const rpcHost = u => { try { return new URL(u).host; } catch { return '?'; } };
+function isPresetFree(k, url) {
+  const p = S.presets.chains[k]; if (!p) return false;
+  return [p.rpc, ...(p.rpcBackup || [])].some(x => x && x.replace(/\/+$/, '') === String(url).replace(/\/+$/, ''));
+}
+// 付费地址如果写在「自定义链」的 bsc.rpc 里：自动挪到付费节点设置，并切到付费模式（只做一次）
+function migratePaidRpc(custom) {
+  const paid = paidRpcs();
+  if (paid.bsc || !custom.bsc || !custom.bsc.rpc || isPresetFree('bsc', custom.bsc.rpc)) return custom;
+  paid.bsc = custom.bsc.rpc; delete custom.bsc.rpc;
+  if (!Object.keys(custom.bsc).length) delete custom.bsc;
+  localStorage.setItem(LS.paidRpc, JSON.stringify(paid));
+  localStorage.setItem(LS.chains, JSON.stringify(custom));
+  localStorage.setItem(LS.rpcMode, 'paid');
+  return custom;
+}
 function loadChains() {
   S.chains = JSON.parse(JSON.stringify(S.presets.chains));
-  const custom = JSON.parse(localStorage.getItem(LS.chains) || '{}');
+  const custom = migratePaidRpc(JSON.parse(localStorage.getItem(LS.chains) || '{}'));
   for (const [k, v] of Object.entries(custom)) S.chains[k] = Object.assign({}, S.chains[k] || {}, v);
+  const paid = paidRpcs();
+  if (rpcMode() === 'paid') for (const [k, u] of Object.entries(paid)) if (S.chains[k] && u) S.chains[k].rpc = u;
   $('chainText').value = JSON.stringify(custom, null, 2);
+}
+function renderRpcState() {
+  const paid = paidRpcs(), m = rpcMode(), c = chain();
+  $('rpcSel').value = m;
+  const usingPaid = m === 'paid' && paid[S.chainKey] && c.rpc === paid[S.chainKey];
+  $('rpcState').textContent = (usingPaid ? '付费 · ' : '免费 · ') + rpcHost(c.rpc);
+  $('rpcState').style.borderColor = usingPaid ? '#f0b429' : '';
+  $('rpcState').style.color = usingPaid ? '#f0b429' : '';
+  $('paidRpcInfo').textContent = paid.bsc ? '已保存：' + rpcHost(paid.bsc) + '（密钥不显示）' : '还没有保存付费节点';
+}
+function applyRpc(note) {
+  loadChains(); S.providers = {}; rebindProviders(); renderChainSel(); renderTokens(); renderRpcState();
+  if (note) logLine(note + '：当前 ' + chain().name + ' 节点 ' + rpcHost(chain().rpc));
+}
+function bindRpcUI() {
+  $('rpcSel').onchange = e => {
+    if (e.target.value === 'paid' && !paidRpcs().bsc) { e.target.value = 'free'; alert('还没有保存付费节点：请先到「工具 → Dapp 配置」里的「付费节点（BSC）」填写并保存。'); return; }
+    localStorage.setItem(LS.rpcMode, e.target.value);
+    applyRpc(e.target.value === 'paid' ? '已切到付费节点' : '已切到免费节点');
+  };
+  $('paidRpcSave').onclick = () => {
+    const u = $('paidRpc').value.trim();
+    if (!/^https:\/\/[^\s]+$/.test(u)) { alert('请填写完整的 https:// 节点地址'); return; }
+    const paid = paidRpcs(); paid.bsc = u; localStorage.setItem(LS.paidRpc, JSON.stringify(paid));
+    $('paidRpc').value = '';
+    applyRpc('付费节点已保存（' + rpcHost(u) + '）' + (rpcMode() === 'paid' ? '' : '，顶部「节点」切到「付费」后生效'));
+  };
+  $('paidRpcClear').onclick = () => {
+    localStorage.removeItem(LS.paidRpc); localStorage.setItem(LS.rpcMode, 'free');
+    applyRpc('已清除付费节点，改用免费节点');
+  };
 }
 function loadDapps() {
   const over = JSON.parse(localStorage.getItem(LS.dapps) || '{}');
@@ -1033,10 +1091,10 @@ function bindUI() {
       setMode(ok ? 'real' : 'sim');
     } else setMode('sim');
   };
-  $('chainSel').onchange = e => { S.chainKey = e.target.value; saveUi(); rebindProviders(); renderTokens(); logLine('已切换到 ' + chain().name); };
+  $('chainSel').onchange = e => { S.chainKey = e.target.value; saveUi(); rebindProviders(); renderTokens(); renderRpcState(); logLine('已切换到 ' + chain().name); };
   $('dappSel').onchange = e => {
     S.dappId = e.target.value; saveUi(); const d = dapp();
-    if (d?.chain && S.chains[d.chain] && d.chain !== S.chainKey) { S.chainKey = d.chain; renderChainSel(); rebindProviders(); renderTokens(); logLine(`Dapp 使用 ${chain().name}，已自动切换链`); }
+    if (d?.chain && S.chains[d.chain] && d.chain !== S.chainKey) { S.chainKey = d.chain; renderChainSel(); rebindProviders(); renderTokens(); renderRpcState(); logLine(`Dapp 使用 ${chain().name}，已自动切换链`); }
     $('cfgSel').value = S.dappId; renderDapp(); renderCfg(); renderWalletTable();
   };
   $('btnImport').onclick = importSecret;
@@ -1068,7 +1126,7 @@ function bindUI() {
   $('cfgExport').onclick = () => { const d = S.dapps.find(x => x.id === $('cfgSel').value); if (d) download(d.id + '.json', JSON.stringify(cleanD(d), null, 2), 'application/json'); };
   $('cfgExportAll').onclick = () => download('dapps.json', JSON.stringify(S.dapps.map(cleanD), null, 2), 'application/json');
   $('cfgImport').onchange = e => { if (e.target.files[0]) importCfg(e.target.files[0]); e.target.value = ''; };
-  $('chainSave').onclick = () => { try { const c = JSON.parse($('chainText').value || '{}'); localStorage.setItem(LS.chains, JSON.stringify(c)); loadChains(); S.providers = {}; renderChainSel(); rebindProviders(); renderTokens(); logLine('链配置已保存'); } catch (e) { alert('JSON 错误：' + e.message); } };
+  $('chainSave').onclick = () => { try { const c = JSON.parse($('chainText').value || '{}'); localStorage.setItem(LS.chains, JSON.stringify(c)); loadChains(); S.providers = {}; renderChainSel(); rebindProviders(); renderTokens(); renderRpcState(); logLine('链配置已保存'); } catch (e) { alert('JSON 错误：' + e.message); } };
   $('logClear').onclick = () => $('log').textContent = '';
   window.addEventListener('beforeunload', e => { if (S.wallet || (RS && RS.has())) { e.preventDefault(); e.returnValue = ''; } });
   window.addEventListener('pagehide', () => wipe('离开页面', true));
