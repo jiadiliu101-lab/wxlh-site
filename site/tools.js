@@ -381,10 +381,26 @@ T.perp={data:null,
   }
   return cfg;
  },
+ async askTotp(){
+  return await new Promise(res=>{
+    U().sheet(`<h2>输入谷歌验证码</h2><div class="note">管理操作还要验证器 6 位码。进站时用过的码不能再用，请等新码出现再输。</div>
+      <input class="search" id="perpTotp" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位码" style="text-align:center;font-size:22px;letter-spacing:6px">
+      <div class="btns"><button class="btn" id="perpTotpNo">取消</button><button class="btn pri" id="perpTotpYes">确定</button></div>`,
+      b=>{b.querySelector("#perpTotpNo").onclick=()=>{U().closeSheet();res(null)};
+         const go=()=>{const v=b.querySelector("#perpTotp").value.trim();U().closeSheet();res(/^\d{6}$/.test(v)?v:null)};
+         b.querySelector("#perpTotpYes").onclick=go;
+         b.querySelector("#perpTotp").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();go()}});});
+  });
+ },
  async postAdmin(path,body,el,retryId){
   let key=await this.askKey("确定"); if(!key)return null;
-  const r=await get(path,{method:"POST",headers:{"Content-Type":"application/json","X-Admin-Key":key},body:JSON.stringify(body||{})});
-  if(!r.ok && /密钥|管理员|403/.test(r.msg||"") && localStorage.getItem("wxlh_csadm")){
+  let r=await get(path,{method:"POST",headers:{"Content-Type":"application/json","X-Admin-Key":key},body:JSON.stringify(body||{})});
+  if(!r.ok && (r.needTotp || /验证码/.test(r.msg||""))){
+    const code=await this.askTotp(); if(!code)return null;
+    r=await get(path,{method:"POST",headers:{"Content-Type":"application/json","X-Admin-Key":key,"X-Totp":code},body:JSON.stringify(body||{})});
+    if(!r.ok && (r.needTotp || /验证码/.test(r.msg||"")))U().toast(r.msg||"验证码不对，等新码再试","err");
+  }
+  if(!r.ok && /密钥|管理员/.test(r.msg||"") && !/验证码/.test(r.msg||"") && localStorage.getItem("wxlh_csadm")){
     localStorage.removeItem("wxlh_csadm");
     U().toast("密钥无效，请重新输入","err");
     if(retryId)return this.click({id:retryId},el);

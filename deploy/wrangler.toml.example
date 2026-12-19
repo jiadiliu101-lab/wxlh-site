@@ -1,0 +1,16 @@
+# 仅备查，不要改名为 wrangler.toml 生效（会覆盖后台配的绑定）。
+# 实际配置在 Cloudflare 后台 Pages 项目 wxlh-quant 的 Settings 里，见 GATE.md。
+name = "wxlh-quant"
+pages_build_output_dir = "../site"
+compatibility_date = "2026-11-12"
+
+[[services]]
+binding = "TOTP"
+service = "cf-tgagnes"
+entrypoint = "TotpVerifier"
+
+[[kv_namespaces]]
+binding = "GATE_KV"
+id = "<KV namespace id>"
+
+# GATE_SECRET 在后台设为 Secret，不要写进文件。
