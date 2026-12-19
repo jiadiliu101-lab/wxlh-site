@@ -133,12 +133,22 @@ export function createEngine(ethers, io = {}) {
   }
 
   // ---------- RPC ----------
+  // 免费优先节点池（2026-12-20）：rpcUrl 可以是单个地址或数组（免费节点在前）。
+  // 多个时用 FallbackProvider 按优先级排队，quorum=1：第一个节点限流/超时/报错才轮到下一个，
+  // 不并行打所有节点（省流量）。付费节点如需接入，只放在数组最后作兜底。
   function makeProvider(rpcUrl, chainId, viaProxyBase) {
-    const url = viaProxyBase ? `${viaProxyBase}/rpc?u=${encodeURIComponent(rpcUrl)}` : rpcUrl;
-    const req = new ethers.FetchRequest(url);
-    if (viaProxyBase) req.setHeader('X-Local-Tool', '1');
-    req.timeout = 30000;
-    return new ethers.JsonRpcProvider(req, chainId, { staticNetwork: ethers.Network.from(chainId), batchMaxCount: 1 });
+    const urls = [...new Set((Array.isArray(rpcUrl) ? rpcUrl : [rpcUrl]).filter(Boolean))];
+    const mk = (u) => {
+      const url = viaProxyBase ? `${viaProxyBase}/rpc?u=${encodeURIComponent(u)}` : u;
+      const req = new ethers.FetchRequest(url);
+      if (viaProxyBase) req.setHeader('X-Local-Tool', '1');
+      req.timeout = 30000;
+      return new ethers.JsonRpcProvider(req, chainId, { staticNetwork: ethers.Network.from(chainId), batchMaxCount: 1 });
+    };
+    if (urls.length <= 1) return mk(urls[0]);
+    return new ethers.FallbackProvider(
+      urls.map((u, i) => ({ provider: mk(u), priority: i + 1, stallTimeout: 4000, weight: 1 })),
+      chainId, { quorum: 1 });
   }
 
   async function tokenMeta(provider, address) {

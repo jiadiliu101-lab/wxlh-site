@@ -47,7 +47,7 @@ const chain = () => S.chains[S.chainKey];
 function provider(key = S.chainKey) {
   const c = S.chains[key];
   const k = key + '|' + c.rpc;
-  if (!S.providers[k]) S.providers[k] = E.makeProvider(c.rpc, c.chainId);
+  if (!S.providers[k]) S.providers[k] = E.makeProvider([c.rpc, ...(c.rpcBackup || [])], c.chainId); // 免费节点池：主节点限流才轮到备用
   return S.providers[k];
 }
 const explorerTx = (h, key = S.chainKey) => `<a href="${S.chains[key].explorer}/tx/${h}" target="_blank" rel="noreferrer">${short(h)}</a>`;
