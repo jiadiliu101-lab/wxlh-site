@@ -14,7 +14,15 @@
    - 先在 Storage & Databases → KV 建一个 namespace（如 `wxlh-gate`），再选它。
 3. Settings → Variables and Secrets → Add → **Secret**
    - Name: `GATE_SECRET`，值用一段随机长字符串（至少 32 位）。换这个值会让所有已解锁 cookie 立刻失效。
-4. 配完再跑 deploy-pages workflow（main→正式站）。workflow 的 Check 已改成验证未解锁时 `/wallet` 返回锁屏。
+4. 配完再跑 deploy-pages workflow（main→正式站）。
+5. **先手动改 workflow 的 Check 步骤**（GitHub App 无 workflows 权限，本 PR 改不了 `.github/workflows/deploy-pages.yml`）：门禁上线后未解锁 curl `/wallet` 拿到的是锁屏页，原检查 `grep -c 'data-tab="bulk"'` 会误判失败。把那两行换成：
+
+   ```bash
+   n=$(curl -s "https://$host/wallet" | grep -c '__gate/unlock' || true); echo "gate lock: $n"
+   [ "$n" -ge 1 ] || { echo "门禁锁屏不在，判定失败"; exit 1; }
+   ```
+
+   `/tp-api/api/me` 未解锁返回 401，原检查已接受 401，无需改。
 
 > 注意：本仓库用 `wrangler pages deploy` 直传，后台配的绑定会保留。不要在 `deploy/` 放生效的 `wrangler.toml` 覆盖绑定；`wrangler.toml.example` 只是把配置写下来备查。
 
