@@ -6,7 +6,9 @@
    "symbol": "BNB",
    "rpc": "https://bsc-dataseed.binance.org",
    "rpcBackup": [
-    "https://bsc-rpc.publicnode.com"
+    "https://bsc-rpc.publicnode.com",
+    "https://bsc.drpc.org",
+    "https://1rpc.io/bnb"
    ],
    "explorer": "https://bscscan.com",
    "tokens": [
