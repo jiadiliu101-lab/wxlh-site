@@ -2,7 +2,7 @@ import * as ethers from './vendor/ethers.min.js';
 import { createEngine } from './engine.js?v=6be04d6d';
 import { createRandSub } from './randsub.js?v=f6fd6910';
 import { createBulk } from './bulk.js?v=a8861f95';
-import { createAirdrop } from './airdrop.js?v=94ba943f';
+import { createAirdrop } from './airdrop.js?v=e5d5bed0';
 import { createProgress } from './progress.js?v=ec18ff0d';
 
 const $ = id => document.getElementById(id);
