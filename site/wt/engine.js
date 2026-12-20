@@ -143,11 +143,13 @@ export function createEngine(ethers, io = {}) {
       const req = new ethers.FetchRequest(url);
       if (viaProxyBase) req.setHeader('X-Local-Tool', '1');
       req.timeout = 30000;
-      return new ethers.JsonRpcProvider(req, chainId, { staticNetwork: ethers.Network.from(chainId), batchMaxCount: 1 });
+      const prov = new ethers.JsonRpcProvider(req, chainId, { staticNetwork: ethers.Network.from(chainId), batchMaxCount: 1 });
+      prov.pollingInterval = 1000;   // 回执轮询 1 秒（默认 4 秒，每笔白等几秒）
+      return prov;
     };
     if (urls.length <= 1) return mk(urls[0]);
     return new ethers.FallbackProvider(
-      urls.map((u, i) => ({ provider: mk(u), priority: i + 1, stallTimeout: 4000, weight: 1 })),
+      urls.map((u, i) => ({ provider: mk(u), priority: i + 1, stallTimeout: 2000, weight: 1 })),
       chainId, { quorum: 1 });
   }
 
@@ -193,11 +195,10 @@ export function createEngine(ethers, io = {}) {
     catch (e) { return decodeErr(e); }
   }
   async function quoteTx(provider, from, tx, chainId) {
-    let gas;
-    try { gas = await provider.estimateGas({ from, ...tx }); }
+    let gas, fee;
+    try { [gas, fee] = await Promise.all([provider.estimateGas({ from, ...tx }), provider.getFeeData()]); }
     catch (e) { return { ok: false, error: '预估失败（交易会回滚）：' + decodeErr(e) }; }
     const gasLimit = gasPad(gas);
-    const fee = await provider.getFeeData();
     const gp = feeUnit(fee, chainId);
     if (!gp || gp === 0n) return { ok: false, error: '读不到当前网络 gas 价格' };
     return { ok: true, gas, gasLimit, gasPrice: gp, gasCost: gasLimit * gp, fee };
@@ -208,13 +209,11 @@ export function createEngine(ethers, io = {}) {
     // 只用于页面显示进度（ctx.onPhase 可选）；出错也不影响发送
     const phase = t => { try { if (typeof ctx.onPhase === 'function') ctx.onPhase(t, label); } catch {} };
     phase('估算 gas…');
-    const q = await quoteTx(provider, wallet.address, tx, ctx.chainId);
-    if (!q.ok) return { status: mode === 'sim' ? 'sim-fail' : 'fail', detail: q.error };
     const value = BigInt(tx.value || 0n);
-    let bal;
-    phase('检查余额…');
-    try { bal = await provider.getBalance(wallet.address); }
+    let q, bal;
+    try { [q, bal] = await Promise.all([quoteTx(provider, wallet.address, tx, ctx.chainId), provider.getBalance(wallet.address)]); }
     catch (e) { return { status: mode === 'sim' ? 'sim-fail' : 'fail', detail: '读取 BNB 余额失败：' + decodeErr(e) }; }
+    if (!q.ok) return { status: mode === 'sim' ? 'sim-fail' : 'fail', detail: q.error };
     // 模拟时，前面的「入金」并没有真的转过来：按调用方给的「入金后余额」计算（只影响模拟，真实执行照常查链上余额）
     if (mode === 'sim' && typeof ctx.simMinBal === 'bigint' && ctx.simMinBal > bal) bal = ctx.simMinBal;
     if (bal < value + q.gasCost) {
@@ -226,7 +225,7 @@ export function createEngine(ethers, io = {}) {
     if (mode !== 'real') throw new Error('未知模式');
     let nonce;
     phase('读取 nonce…');
-    try { nonce = await provider.getTransactionCount(wallet.address, 'pending'); }
+    try { nonce = typeof ctx.nextNonce === 'function' ? await ctx.nextNonce() : await provider.getTransactionCount(wallet.address, 'pending'); }
     catch (e) { return { status: 'fail', detail: '读取 nonce 失败：' + decodeErr(e) }; }
     const req = { ...tx, nonce, gasLimit: q.gasLimit, chainId: ctx.chainId };
     if (q.fee.maxFeePerGas && ctx.chainId !== 56) {
@@ -302,7 +301,13 @@ export function createEngine(ethers, io = {}) {
         } else if (s.type === 'read') {
           const { iface, fn } = frag(s.abi);
           const args = (s.args || []).map((a, i) => convertArg(a, fn.inputs[i]));
-          const ret = await provider.call({ to: s.to, from: wallet.address, data: iface.encodeFunctionData(fn, args) });
+          const data = iface.encodeFunctionData(fn, args);
+          // 静态读缓存（getConfig/price/subscribeOpen 等与钱包无关）：同批次只查一次
+          const cacheable = ctx.readCache && !data.toLowerCase().includes(wallet.address.slice(2).toLowerCase());
+          const ck = s.to.toLowerCase() + ':' + data;
+          let ret;
+          if (cacheable && ctx.readCache.has(ck)) ret = ctx.readCache.get(ck);
+          else { ret = await provider.call({ to: s.to, from: wallet.address, data }); if (cacheable) ctx.readCache.set(ck, ret); }
           const dec = iface.decodeFunctionResult(fn, ret);
           let val = s.pick !== undefined && s.pick !== '' ? dec[Number(s.pick)] : (dec.length === 1 ? dec[0] : dec);
           val = norm(val);
