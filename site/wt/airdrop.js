@@ -1,7 +1,8 @@
 // 空投名单转账 — 两种方式取得名单（① 读取 TP 看板在 GitHub 上的当天名单；② 手动导入文件），
 // 先逐地址预览、再模拟，模拟全部通过后才允许真实批量转账。名单里每个地址的数量各不相同。
 // 私钥/助记词仍只在内存（沿用 ① 钱包导入的主钱包）。名单只含地址 + 数量。
-// 防重复：真实模式下，成功的 (名单, 代币, 地址) 记在本机 localStorage（只存地址和交易哈希），再次执行会跳过。
+// 防重复：真实模式下，广播成功的 (名单, 代币, 地址) 立刻记在本机 localStorage（只存地址和交易哈希），再次执行会跳过。
+// 真实发送走流水线：一次性查余额/gas/nonce，nonce 递增连续广播（不逐笔等确认），广播完集中并行轮询回执。
 export const LIST_URL = 'https://raw.githubusercontent.com/jiadiliu101-lab/TP_dashboard/main/airdrop/latest.json';
 export const TP_PANEL = 'https://tp-dashboard-aeg.pages.dev/#airdrop';
 
@@ -51,6 +52,58 @@ export function parseListText(ethers, text, fileName = '') {
   const v = validateList(ethers, doc);
   doc.total = ethers.formatUnits(v.total, 18).replace(/\.0$/, '');
   return doc;
+}
+
+/**
+ * 空投流水线广播（纯逻辑，deps 注入便于测试）。
+ * items: 待发项数组；deps.broadcast(item, nonce) -> {hash}；deps.record(item, hash) 广播成功瞬间同步落记录；
+ * deps.getReceipt(hash) -> receipt|null；deps.sleep(ms)；deps.onUpdate(item, state) 可选。
+ * 广播失败：同 nonce 立即重发一次，仍失败则停下（不广播后续，避免 nonce 空洞），失败项单独返回。
+ * 全部广播后每 pollMs 并行查全部未确认回执；status=0 记失败不自动重发；超时记 pending。
+ * 返回 {broadcast:[{item,nonce,hash}], confirmed, failed:[{item,hash?,error,phase}], pending, notSent}
+ */
+export async function runAirdropPipeline(items, startNonce, deps) {
+  const pollMs = deps.pollMs ?? 1000;
+  const maxWaitMs = deps.maxWaitMs ?? 180000;
+  const sleep = deps.sleep || (ms => new Promise(r => setTimeout(r, ms)));
+  const now = deps.now || (() => Date.now());
+  const broadcast = []; const failed = []; let notSent = [];
+  let nonce = startNonce;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]; let sent = null; let lastErr = null;
+    for (let attempt = 0; attempt < 2 && !sent; attempt++) {
+      try { sent = await deps.broadcast(item, nonce); }
+      catch (e) { lastErr = e; }
+    }
+    if (!sent || !sent.hash) {
+      failed.push({ item, nonce, phase: 'broadcast', error: lastErr });
+      notSent = items.slice(i + 1);
+      if (deps.onUpdate) deps.onUpdate(item, { st: 'broadcast-failed', nonce, error: lastErr });
+      break;
+    }
+    deps.record(item, sent.hash);   // 广播成功瞬间先落本机记录，防刷新/重复点重复发
+    const rec = { item, nonce, hash: sent.hash };
+    broadcast.push(rec);
+    if (deps.onUpdate) deps.onUpdate(item, { st: 'broadcast', nonce, hash: sent.hash });
+    nonce++;
+  }
+  const pending = new Map(broadcast.map(r => [r.hash, r]));
+  let confirmed = 0;
+  const deadline = now() + maxWaitMs;
+  while (pending.size && now() < deadline) {
+    const recs = [...pending.values()];
+    const receipts = await Promise.all(recs.map(r => Promise.resolve().then(() => deps.getReceipt(r.hash)).catch(() => null)));
+    receipts.forEach((rc, i) => {
+      if (!rc) return;
+      const r = recs[i]; pending.delete(r.hash);
+      if (Number(rc.status) === 1) { confirmed++; if (deps.onUpdate) deps.onUpdate(r.item, { st: 'confirmed', nonce: r.nonce, hash: r.hash, receipt: rc }); }
+      else { failed.push({ item: r.item, nonce: r.nonce, hash: r.hash, phase: 'receipt', receipt: rc }); if (deps.onUpdate) deps.onUpdate(r.item, { st: 'receipt-failed', nonce: r.nonce, hash: r.hash, receipt: rc }); }
+    });
+    if (pending.size) await sleep(pollMs);
+  }
+  const pendingList = [...pending.values()];
+  for (const r of pendingList) if (deps.onUpdate) deps.onUpdate(r.item, { st: 'pending', nonce: r.nonce, hash: r.hash });
+  return { broadcast, confirmed, failed, pending: pendingList, notSent };
 }
 
 export function createAirdrop(d) {
@@ -158,6 +211,74 @@ export function createAirdrop(d) {
     } catch (e) { if (!silent) alert(e.message); return null; }
   }
 
+  async function sendReal(p) {
+    const prov = provider();
+    const wallet = S.master.connect(prov);
+    const done = sentGet();
+    const rows = A.rows.map((t, i) => ({ to: t.address, amt: t.amount, wei: p.wei[i], idx: i,
+      st: done[t.address.toLowerCase()] ? '已发过（跳过）' : '待广播',
+      cls: done[t.address.toLowerCase()] ? 'muted' : 'warn',
+      tx: typeof done[t.address.toLowerCase()] === 'string' ? done[t.address.toLowerCase()] : '', detail: '' }));
+    const render = () => PG.render($('adResult'), () => { $('adResult').innerHTML = '<tr><th>#</th><th>地址</th><th>数量</th><th>状态</th><th>详情</th><th>交易</th></tr>' + rows.map((r, i) => `<tr><td>${i + 1}</td><td class="addr">${esc(r.to)}</td><td>${esc(r.amt)}</td><td class="${r.cls}">${esc(r.st)}</td><td style="white-space:normal">${esc(r.detail || '')}</td><td>${r.tx ? explorerTx(r.tx) : ''}</td></tr>`).join(''); });
+    A.last = rows;
+    const todo = rows.filter(r => !done[r.to.toLowerCase()]);
+    const skip = rows.length - todo.length;
+    PG.start(A.rows.length, '真实转账中（流水线广播）'); render();
+    if (!todo.length) { PG.count({ ok: 0, fail: 0, skip }); PG.end(`成功 0 · 失败 0 · 跳过 ${skip} · 共 ${rows.length}`, 'ok'); alert(`${A.doc.date} 空投全部完成。请回看板「空投」板块点「确认已完成」。`); return; }
+    // 一次性查：代币余额已在 preview 查过；这里一次查 gas 价、单笔 gas（按最大一笔估）、BNB 余额、起始 nonce
+    let gasLimit, gasPrice, startNonce;
+    try {
+      PG.phase('一次性查 gas / 余额 / nonce…');
+      const biggest = todo.reduce((a, b) => (b.wei > a.wei ? b : a), todo[0]);
+      const [fee, est, nat, nonce] = await Promise.all([
+        prov.getFeeData(),
+        prov.estimateGas({ from: S.master.address, to: A.tok.address, data: E.ERC20.encodeFunctionData('transfer', [biggest.to, biggest.wei]) }).catch(() => 65000n),
+        prov.getBalance(S.master.address),
+        prov.getTransactionCount(S.master.address, 'pending'),
+      ]);
+      gasPrice = E.feeUnit(fee, chain().chainId);
+      if (!gasPrice) throw new Error('读不到当前网络 gas 价格');
+      gasLimit = E.gasPad(est);
+      const need = gasLimit * gasPrice * BigInt(todo.length);
+      if (nat < need) throw new Error(`主钱包 BNB 不足付全部 gas：有 ${ethers.formatEther(nat)}，需要约 ${ethers.formatEther(need)}`);
+      startNonce = nonce;
+    } catch (e) {
+      PG.end('发送前检查失败，未广播任何一笔', 'err');
+      logLine('空投流水线发送前检查失败：' + E.decodeErr(e));
+      return alert('发送前检查失败，未广播任何一笔：' + E.decodeErr(e));
+    }
+    let broadcastCount = 0;
+    const res = await runAirdropPipeline(todo, startNonce, {
+      pollMs: 1000, maxWaitMs: 180000,
+      broadcast: async (r, nonce) => {
+        PG.at(r.idx + 1, `广播 ${short(r.to)} → ${r.amt} ${A.tok.symbol}（nonce ${nonce}）`);
+        const sent = await wallet.sendTransaction({ to: A.tok.address, data: E.ERC20.encodeFunctionData('transfer', [r.to, r.wei]), value: 0n, nonce, gasLimit, gasPrice, chainId: chain().chainId });
+        broadcastCount++;
+        return { hash: sent.hash };
+      },
+      record: (r, hash) => sentSet(r.to, hash),
+      getReceipt: (hash) => prov.getTransactionReceipt(hash),
+      onUpdate: (r, u) => {
+        if (u.hash) r.tx = u.hash;
+        if (u.st === 'broadcast') { r.st = '已广播，等待确认'; r.cls = 'warn'; r.detail = `nonce ${u.nonce}`; PG.phase(`已广播 ${broadcastCount}/${todo.length}，集中查回执…`); }
+        else if (u.st === 'confirmed') { r.st = '成功'; r.cls = 'ok'; r.detail = `已确认 区块 ${u.receipt.blockNumber} · nonce ${u.nonce}`; }
+        else if (u.st === 'receipt-failed') { r.st = '链上失败'; r.cls = 'err'; r.detail = `回执 status=0（已回滚，未转出）· nonce ${u.nonce}，请核对后单独补发`; }
+        else if (u.st === 'broadcast-failed') { r.st = '广播失败'; r.cls = 'err'; r.detail = `同 nonce ${u.nonce} 重发仍失败，已停下后续广播：${E.decodeErr(u.error)}`; }
+        else if (u.st === 'pending') { r.st = '等待确认超时'; r.cls = 'err'; r.detail = '已广播，可能仍在打包，请先到区块浏览器核对，勿重发'; }
+        PG.count({ ok: rows.filter(x => x.st === '成功').length, fail: rows.filter(x => x.cls === 'err').length, skip });
+        render();
+      },
+    });
+    for (const r of res.notSent) { r.st = '未执行'; r.cls = 'muted'; r.detail = '前面广播失败后已停止，未广播'; }
+    const ok = res.confirmed, fail = res.failed.length + res.pending.length;
+    PG.count({ ok, fail, skip }); render();
+    PG.end(`成功 ${ok} · 失败 ${fail} · 跳过 ${skip} · 共 ${rows.length}${res.notSent.length ? `，未广播 ${res.notSent.length}` : ''}`, fail || res.notSent.length ? 'err' : 'ok');
+    logLine(`空投流水线结束：广播 ${res.broadcast.length} · 成功 ${ok} · 失败 ${res.failed.length} · 待确认 ${res.pending.length} · 跳过 ${skip} · 未广播 ${res.notSent.length}`);
+    if (!fail && !res.notSent.length && ok + skip === rows.length) alert(`${A.doc.date} 空投全部完成。请回看板「空投」板块点「确认已完成」。`);
+    else alert(`空投未全部完成：成功 ${ok}，失败/待确认 ${fail}，未广播 ${res.notSent.length}。失败地址已在表中单独列出，请先到区块浏览器核对，不要直接整批重发。`);
+  }
+
+
   async function send(real) {   // 两个独立按钮：模拟 / 真实，不再依赖顶部「模式」下拉
     const p = await preview(); if (!p) return;
     if (real) {
@@ -165,9 +286,10 @@ export function createAirdrop(d) {
       if (!p.enough) return alert('主钱包代币余额不足，已停止');
       if (!p.gasOk) return alert('主钱包 gas 不足，已停止');
     }
-    const rules = real ? '<p class="hint">按名单顺序逐笔发送；每笔 estimateGas 加 20% 缓冲，上一笔回执成功才发下一笔。失败会立刻停下，先到区块浏览器核对，不要直接重发。成功的地址会记在本机，重复点不会重复发。</p>'
+    const rules = real ? '<p class="hint">流水线发送：一次性查余额、gas 和 nonce，按 nonce 递增连续广播，不逐笔等确认；广播完集中查回执。广播成功的地址立刻记在本机，重复点不会重复发。全部回执成功才算完成；有失败会单独列出，先到区块浏览器核对，不要直接重发。</p>'
       : '<p class="hint">模拟：对每个地址做一次 estimateGas / eth_call，不会广播。余额不足的地址会显示失败。全部通过后才能进行真实转账。</p>';
     if (!await confirmDialog(real ? '确认空投转账（真实）' : '确认空投转账（模拟）', `<p><b>${real ? '真实转账：会上链，不可撤回' : '模拟：不上链'}</b></p>` + p.html + rules, { requireType: real, okText: real ? '确认广播' : '开始模拟' })) return;
+    if (real) return sendReal(p);
     const prov = provider(); const ctx = { wallet: S.master.connect(prov), mode: real ? 'real' : 'sim', chainId: chain().chainId, scope: {}, onPhase: t => PG.phase(t) };
     const done = sentGet(); const rows = [];
     const render = () => PG.render($('adResult'), () => { $('adResult').innerHTML = '<tr><th>#</th><th>地址</th><th>数量</th><th>状态</th><th>详情</th><th>交易</th></tr>' + rows.map((r, i) => `<tr${r.cur ? ' class="cur"' : ''}><td>${i + 1}</td><td class="addr">${esc(r.to)}</td><td>${esc(r.amt)}</td><td class="${r.cls}">${esc(r.st)}</td><td style="white-space:normal">${esc(r.detail || '')}</td><td>${r.tx ? explorerTx(r.tx) : ''}</td></tr>`).join(''); });
