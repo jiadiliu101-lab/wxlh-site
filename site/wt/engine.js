@@ -163,6 +163,32 @@ export function createEngine(ethers, io = {}) {
     return { decimals: d, symbol: s };
   }
 
+  // 用 Multicall3 批量执行只读 eth_call（每批默认 250 条）；失败时回退为每批 10 条直连 provider.call
+  // calls: [{ target, callData, allowFailure? }]；返回 [{ success, returnData }]
+  async function batchCalls(provider, calls, chunkSize = 250) {
+    if (!calls || !calls.length) return [];
+    const size = Math.max(1, Number(chunkSize) || 250);
+    const out = new Array(calls.length);
+    for (let i = 0; i < calls.length; i += size) {
+      const chunk = calls.slice(i, i + size);
+      try {
+        const data = MC.encodeFunctionData('aggregate3', [chunk.map(c => ({ target: c.target, allowFailure: c.allowFailure !== false, callData: c.callData }))]);
+        const res = MC.decodeFunctionResult('aggregate3', await provider.call({ to: MULTICALL3, data }))[0];
+        for (let j = 0; j < chunk.length; j++) out[i + j] = { success: !!res[j].success, returnData: res[j].returnData };
+      } catch {
+        for (let k = 0; k < chunk.length; k += 10) {
+          const sub = chunk.slice(k, k + 10);
+          const subRes = await Promise.all(sub.map(async c => {
+            try { return { success: true, returnData: await provider.call({ to: c.target, data: c.callData }) }; }
+            catch (e) { if (c.allowFailure === false) throw e; return { success: false, returnData: '0x' }; }
+          }));
+          for (let j = 0; j < subRes.length; j++) out[i + k + j] = subRes[j];
+        }
+      }
+    }
+    return out;
+  }
+
   // 用 Multicall3 一次读全部余额；tokens: [address]；返回 {addr: {native: bigint, [token]: bigint}}
   async function balances(provider, addrs, tokens) {
     const calls = [];
@@ -268,8 +294,12 @@ export function createEngine(ethers, io = {}) {
     phase('一次性查 gas 价 / 余额 / nonce…');
     let fee, bal, startNonce = null;
     try {
-      [fee, bal] = await Promise.all([provider.getFeeData(), provider.getBalance(wallet.address)]);
-      if (typeof ctx.nextNonce !== 'function') startNonce = await provider.getTransactionCount(wallet.address, 'pending');
+      const useLocalNonce = typeof ctx.nextNonce !== 'function';
+      [fee, bal, startNonce] = await Promise.all([
+        provider.getFeeData(),
+        provider.getBalance(wallet.address),
+        useLocalNonce ? provider.getTransactionCount(wallet.address, 'pending') : null
+      ]);
     } catch (e) {
       results.forEach(r => { r.detail = '发送前读取失败，未广播任何一笔：' + decodeErr(e); });
       return results;
@@ -518,5 +548,5 @@ export function createEngine(ethers, io = {}) {
     }
   }
 
-  return { ERC20, MC, tpl, getPath, cond, fmtDateTz, frag, convertArg, decodeErr, makeProvider, tokenMeta, balances, quoteTx, sendOrSim, sendPipeline, runSteps, login, siweMessage, buildSweepPlans, gasPad, feeUnit, planChildSweep };
+  return { ERC20, MC, tpl, getPath, cond, fmtDateTz, frag, convertArg, decodeErr, makeProvider, tokenMeta, batchCalls, balances, quoteTx, sendOrSim, sendPipeline, runSteps, login, siweMessage, buildSweepPlans, gasPad, feeUnit, planChildSweep };
 }

@@ -4,11 +4,11 @@
    "name": "BNB Smart Chain (BSC)",
    "chainId": 56,
    "symbol": "BNB",
-   "rpc": "https://bsc-dataseed.binance.org",
+   "rpc": "https://bsc-rpc.publicnode.com",
    "rpcBackup": [
-    "https://bsc-rpc.publicnode.com",
-    "https://bsc.drpc.org",
-    "https://1rpc.io/bnb"
+    "https://bsc-dataseed.binance.org",
+    "https://1rpc.io/bnb",
+    "https://bsc.drpc.org"
    ],
    "explorer": "https://bscscan.com",
    "tokens": [
@@ -343,7 +343,8 @@
        "abi": "function bind(address)",
        "args": [
         "{inviter}"
-       ]
+       ],
+       "gasLimit": 250000
       }
      ]
     },
@@ -396,6 +397,7 @@
        "args": [
         "{inviter}"
        ],
+       "gasLimit": 250000,
        "skipIf": {
         "var": "bound",
         "eq": "true"
@@ -1060,7 +1062,8 @@
        "abi": "function bind(address)",
        "args": [
         "{inviter}"
-       ]
+       ],
+       "gasLimit": 250000
       }
      ]
     },
@@ -1113,6 +1116,7 @@
        "args": [
         "{inviter}"
        ],
+       "gasLimit": 250000,
        "skipIf": {
         "var": "bound",
         "eq": "true"
