@@ -557,7 +557,23 @@ export function createBulk(d) {
         const set = patch => { const { tx, ...rest } = patch; const r = B.results[a.id] = Object.assign({ txs: {} }, B.results[a.id], rest); if (tx) Object.assign(r.txs, tx); renderPlan(); };
         set({ status: 'running', text: sim ? '模拟中…' : '执行中…' });
         let depWarn = false;
+        // 注册流水线（真实模式的认购/股东）：绑定+授权+认购先收集，flushSteps 时按 nonce
+        // 连续广播、集中查回执，3 次等确认变 1 次。后一笔依赖前一笔状态，estimate 会回滚，
+        // 用固定 gas 上限（实际消耗以回执为准）。模拟和其它流程保持逐笔不变。
+        const PIPE_GAS = { bind: 250000n, approve: 120000n, sh: 600000n, sub: 600000n };
+        let pipeItems = null;
+        const flushSteps = async ctx => {
+          if (!pipeItems || !pipeItems.length) { pipeItems = null; return; }
+          const items = pipeItems; pipeItems = null;
+          const res = await E.sendPipeline(ctx, items);
+          const bad = res.find(r => r.status === 'fail');
+          if (bad) throw new Error(`${bad.label}：${bad.detail}`);
+        };
         const step = async (ctx, label, tx, key, depOk) => {
+          if (pipeItems) {
+            pipeItems.push({ tx, label: `[${a.index}] ${label}`, key, gasLimit: PIPE_GAS[key] || 600000n, onHash: hash => set({ tx: { [key]: hash } }) });
+            notes.push(`${label} ✓`); return { status: 'ok' };
+          }
           const r = await E.sendOrSim(ctx, tx, `[${a.index}] ${label}`);
           if (r.tx) set({ tx: { [key]: r.tx } });
           if (r.status === 'fail') throw new Error(`${label}：${r.detail}`);
@@ -596,16 +612,20 @@ export function createBulk(d) {
           } else if (a.flow === 'sh') {
             const isSh = !!BIND.decodeFunctionResult('isShareholder', await p.call({ to: c.binding, data: BIND.encodeFunctionData('isShareholder', [w.address]) }))[0];
             if (isSh) { set({ status: 'skip', text: '已经是股东，跳过' }); skipN++; persist(); continue; }
+            if (!sim) pipeItems = [];
             await ensureBound();
             await approveExact(c.payToken, c.binding, ch.giftU, 'USDT→股东');
             await step(sctx, `激活股东（${fmt(ch.giftU)} U）`, { to: c.binding, data: BIND.encodeFunctionData('activateShareholder'), value: 0n }, 'sh', true);
+            await flushSteps(sctx);
             if (!sim) { const ok = !!BIND.decodeFunctionResult('isShareholder', await p.call({ to: c.binding, data: BIND.encodeFunctionData('isShareholder', [w.address]) }))[0]; if (!ok) throw new Error('交易已确认但链上 isShareholder 仍为否'); }
           } else if (a.flow === 'sub') {
             const bought = !!SUB.decodeFunctionResult('tierBought', await p.call({ to: c.subscription, data: SUB.encodeFunctionData('tierBought', [w.address, a.tier]) }))[0];
             if (bought) { set({ status: 'skip', text: `第${a.tier + 1}档已认购，跳过` }); skipN++; persist(); continue; }
+            if (!sim) pipeItems = [];
             await ensureBound();
             await approveExact(c.payToken, c.subscription, ch.tiers[a.tier], 'USDT→认购');
             await step(sctx, `认购第${a.tier + 1}档（${fmt(ch.tiers[a.tier])} U）`, { to: c.subscription, data: SUB.encodeFunctionData('subscribe', [a.tier]), value: 0n }, 'sub', true);
+            await flushSteps(sctx);
             if (!sim) { const ok = !!SUB.decodeFunctionResult('tierBought', await p.call({ to: c.subscription, data: SUB.encodeFunctionData('tierBought', [w.address, a.tier]) }))[0]; if (!ok) throw new Error('交易已确认但链上 tierBought 仍为否'); }
           } else if (a.flow === 'bo') {
             const q = pr.flows.bo; const tok = q.token === 'TPES' ? c.tpes : c.tp; const m = await readMarket(tok);
