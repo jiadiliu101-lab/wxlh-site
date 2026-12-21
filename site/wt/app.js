@@ -1,7 +1,7 @@
 import * as ethers from './vendor/ethers.min.js';
-import { createEngine } from './engine.js?v=5982d1a8';
+import { createEngine } from './engine.js?v=d5c54f31';
 import { createRandSub } from './randsub.js?v=f6fd6910';
-import { createBulk } from './bulk.js?v=9e6cb45b';
+import { createBulk } from './bulk.js?v=975e6087';
 import { createAirdrop, runAirdropPipeline } from './airdrop.js?v=e5d5bed0';
 import { createProgress } from './progress.js?v=ec18ff0d';
 
@@ -77,7 +77,7 @@ const modeHtml = () => S.mode === 'real' ? '<p class="err"><b>⚠️ 真实模�
 
 // ---------------- 初始化 ----------------
 async function init() {
-  S.presets = await (await fetch('/wt/presets.json?v=eb8e0e40', { cache: 'no-store' })).json();
+  S.presets = await (await fetch('/wt/presets.json?v=5dbbea53', { cache: 'no-store' })).json();
   loadChains(); loadDapps();
   const ui = JSON.parse(localStorage.getItem(LS.ui) || '{}');
   if (ui.chainKey && S.chains[ui.chainKey]) S.chainKey = ui.chainKey;
@@ -784,15 +784,22 @@ async function buildTopup(d, a, ws, ck, vals) {
     const m = await E.tokenMeta(p, c.payToken);
     tok = { address: c.payToken, symbol: d.payTokenSymbol || m.symbol, decimals: m.decimals, target: r[Number(vals.tier)], how: `默认：第${Number(vals.tier) + 1}档认购金额（链上 getConfig）` };
   }
+  const allAddrs = [S.master.address, ...kids.map(w => w.address)];
+  const tokList = tok ? [tok.address] : [];
+  const tokKey = tok ? tok.address.toLowerCase() : '';
+  const balMap = await E.balances(p, allAddrs, tokList);
+  const readNative = async addr => (balMap[addr] && balMap[addr].native != null) ? balMap[addr].native : p.getBalance(addr);
+  const readTok = async addr => {
+    if (!tok) return 0n;
+    return (balMap[addr] && balMap[addr][tokKey] != null) ? balMap[addr][tokKey] : BigInt(await p.call({ to: tok.address, data: E.ERC20.encodeFunctionData('balanceOf', [addr]) }));
+  };
   const rows = await Promise.all(kids.map(async w => {
-    const [b, t] = await Promise.all([p.getBalance(w.address),
-      tok ? p.call({ to: tok.address, data: E.ERC20.encodeFunctionData('balanceOf', [w.address]) }).then(BigInt) : 0n]);
+    const [b, t] = await Promise.all([readNative(w.address), readTok(w.address)]);
     return { w, bnb: b, tok: t, needB: b < bnbTarget ? bnbTarget - b : 0n, needT: tok && t < tok.target ? tok.target - t : 0n };
   }));
   const totB = rows.reduce((s, r) => s + r.needB, 0n), totT = rows.reduce((s, r) => s + r.needT, 0n);
   const count = rows.reduce((s, r) => s + (r.needB > 0n ? 1 : 0) + (r.needT > 0n ? 1 : 0), 0);
-  const mB = await p.getBalance(S.master.address);
-  const mT = tok ? BigInt(await p.call({ to: tok.address, data: E.ERC20.encodeFunctionData('balanceOf', [S.master.address]) })) : 0n;
+  const [mB, mT] = await Promise.all([readNative(S.master.address), readTok(S.master.address)]);
   const fundGas = BigInt(count) * 70000n * gp * 12n / 10n;
   const sig = JSON.stringify({ d: d.id, a: a.id, m: S.master.address, w: kids.map(k => k.address), i: I, tier: String(vals.tier ?? '') });
   return { kids, rows, tok, bnbTarget, bnbHow, totB, totT, count, mB, mT, fundGas, okB: mB >= totB + fundGas, okT: !tok || mT >= totT, sig, ck };
@@ -825,13 +832,16 @@ async function runTopup(T, pg) {
       const [fee, nonce0] = await Promise.all([p.getFeeData(), p.getTransactionCount(master.address, 'pending')]);
       const gasPrice = E.feeUnit(fee, S.chains[T.ck].chainId);
       if (!gasPrice) throw new Error('读不到 gas 价格');
+      const firstTokJob = jobs.find(j => !!j.tx.data);
+      const tokGasLimit = firstTokJob ? E.gasPad(await p.estimateGas({ from: master.address, ...firstTokJob.tx }).catch(() => 90000n)) : 0n;
+      const bnbGasLimit = E.gasPad(21000n);
       let k = 0;
       const out = await runAirdropPipeline(jobs, nonce0, {
         pollMs: 1000, maxWaitMs: 180000,
         broadcast: async (job, nonce) => {
           pg.at(++k, `广播补 ${job.label} → ${job.r.w.label}`);
-          const est = await p.estimateGas({ from: master.address, ...job.tx }).catch(() => job.tx.data ? 65000n : 21000n);
-          const sent = await master.sendTransaction({ ...job.tx, nonce, gasLimit: E.gasPad(est), gasPrice, chainId: S.chains[T.ck].chainId });
+          const gasLimit = job.tx.data ? tokGasLimit : bnbGasLimit;
+          const sent = await master.sendTransaction({ ...job.tx, nonce, gasLimit, gasPrice, chainId: S.chains[T.ck].chainId });
           job.hash = sent.hash; return { hash: sent.hash };
         },
         record: () => {},
@@ -892,7 +902,7 @@ async function batchAction() {
     catch (e) { return alert(e.message); }
     extra += `<p><b>${chainPrefs.same ? '全部绑到同一推荐人' : '链式：前一个推荐后一个'}</b> · 第一个推荐人：<span class="mono">${esc(chainPlan.first)}</span>${chainPrefs.src === 'master' ? '（主钱包）' : ''}</p>`;
     extra += '<ol>' + chainPlan.plan.map(p => `<li>${esc(p.w.label)} <span class="mono">${esc(short(p.w.address))}</span> ← 推荐人 <span class="mono">${esc(short(p.inviter))}</span>${p.self ? ' <span class="err">（不能绑自己，将跳过）</span>' : ''}</li>`).join('') + '</ol>';
-    extra += '<p class="hint">将按此顺序逐个执行，上一笔确认后才进行下一笔。绑定前会读取认购合约的 tierBought，确认推荐人已认购（根地址/股东/运营中心除外）。</p>';
+    extra += `<p class="hint">${chainPrefs.same ? '全部绑到同一推荐人：只查一次推荐人资格后按并发数执行。' : '将按此顺序逐个执行，上一笔确认后才进行下一笔。'}绑定前会读取认购合约的 tierBought，确认推荐人已认购（根地址/股东/运营中心除外）。</p>`;
   }
   let topup = null;
   try { topup = await buildTopup(d, a, ws, ck, vals); } catch (e) { return alert(E.decodeErr(e)); }
@@ -930,7 +940,7 @@ async function batchAction() {
     if (inviterOverride) scope.inviter = inviterOverride;
     if (eligible) { scope.inviterEligible = eligible.ok ? 'true' : 'false'; scope.inviterMsg = eligible.why || ''; }
     const ctx = { wallet, mode: S.mode, chainId: S.chains[ck].chainId, scope, readCache: batchAction._readCache ||= new Map(), auth: auth[r.w.address.toLowerCase()], onPhase: t => pg.phase(t),
-      pipeline: a.id === 'subscribe' || a.id === 'chainBindSub',   // 绑定+授权+认购连续广播集中确认（真实模式）
+      pipeline: ['subscribe', 'chainBindSub', 'bind', 'chainBind'].includes(a.id),   // 绑定/授权/认购连续广播集中确认（真实模式）
       simMinBal: topup && S.mode === 'sim' && r.w.address.toLowerCase() !== S.master?.address.toLowerCase() ? topup.bnbTarget : undefined,
       nextNonce: async () => { if (nonce === null) nonce = await p.getTransactionCount(wallet.address, 'pending'); return nonce++; } };
     try {
@@ -951,7 +961,31 @@ async function batchAction() {
     } catch (e) { Object.assign(r, { st: '失败', cls: 'err', html: esc(E.decodeErr(e)) }); }
     finally { if (r.topFail) Object.assign(r, { st: '补足失败（' + (r.st || '') + '）', cls: 'err' }); r.busy = false; tally(); }
   };
-  if (chainAct && chainPlan) {
+  if (chainAct && chainPlan && chainPrefs && chainPrefs.same) {
+    const p = provider(ck);
+    let eligible;
+    try { eligible = await inviterEligibleOnchain(p, d, chainPlan.first); }
+    catch (e) {
+      const msg = '读取推荐人认购状态失败：' + esc(E.decodeErr(e));
+      rows.forEach(r => Object.assign(r, { st: '失败', cls: 'err', html: msg }));
+      render();
+      eligible = null;
+    }
+    if (eligible && !eligible.ok) {
+      rows.forEach(r => Object.assign(r, { st: '已停止', cls: 'err', html: esc(eligible.why) }));
+      logLine('绑定已停止：' + eligible.why);
+      render();
+    } else if (eligible) {
+      const conc = Number($('concurrency').value) || 1;
+      await pool(rows, conc, async (r, i) => {
+        const item = chainPlan.plan[i];
+        if (item.self) { Object.assign(r, { st: '已跳过', cls: 'warn', html: '推荐人不能是自己' }); render(); return; }
+        await runOne(r, item.inviter, eligible);
+        r.html = `<div class="hint">推荐人 ${esc(short(item.inviter))}：${esc(eligible.why)}</div>` + (r.html || '');
+        render();
+      });
+    }
+  } else if (chainAct && chainPlan) {
     const assumed = new Set(); // addresses considered subscribed within this batch (after a successful/simulated subscribe)
     let stopped = false;
     for (let i = 0; i < rows.length; i++) {
@@ -1178,7 +1212,7 @@ let BK = null;
 function startRandSub() {
   RS = createRandSub({ ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, explorerAddr, download, inviterEligible: inviterEligibleOnchain, createProgress, getMaster: () => S.master });
   RS.init();
-  BK = createBulk({ ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, explorerAddr, download, inviterEligible: inviterEligibleOnchain, createProgress, getMaster: () => S.master });
+  BK = createBulk({ ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, explorerAddr, download, inviterEligible: inviterEligibleOnchain, createProgress, getMaster: () => S.master, runAirdropPipeline });
   BK.init();
   createAirdrop({ ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, download, chain, modeHtml, meta, createProgress }).init();
 }

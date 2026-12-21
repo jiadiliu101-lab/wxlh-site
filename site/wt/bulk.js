@@ -3,7 +3,7 @@
 // 发布求购(buy_order.createOrder)、求购单成交(buy_order.sell)、理财(finance.deposit，当前合约 canDeposit=否 → 只保留参数面板)。
 // 助记词/私钥只在内存；这里只保存参数、计划（公钥地址、金额、时间）和交易哈希。
 export function createBulk(d) {
-  const { ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, explorerAddr, download, inviterEligible } = d;
+  const { ethers, E, S, esc, short, $, provider, confirmDialog, logLine, explorerTx, explorerAddr, download, inviterEligible, runAirdropPipeline } = d;
   const NS = 'bulk:';
   const K = { cfg: NS + 'cfg', plan: NS + 'plan', reg: NS + 'reg' };
   // 出资方：默认是本板块导入账号的 /0；勾选「用主钱包出资」后改用 ① 导入的主钱包（推荐人仍是本板块 /0）
@@ -51,7 +51,7 @@ export function createBulk(d) {
   const DEF = {
     startAt: '', idxStart: '1', count: '', shuffle: true, jitter: '20', hourFrom: '9', hourTo: '23', maxPerDay: '', cap: '', seed: '', dec: '0',
     fund: true, fundMin: '60', fundMax: '600', regMin: '', regMax: '', gasPer: '', inviter: '',
-    reg_idxStart: '', reg_count: '', reg_sel: '', reg_root: '', reg_mode: 'fixed', reg_fund: true, reg_fundBnb: '', reg_fwMin: '', reg_fwMax: '', reg_sweep: true, reg_sweepTo: '',
+    reg_idxStart: '', reg_count: '', reg_sel: '', reg_root: '', reg_mode: 'fixed', reg_fund: true, reg_fundBnb: '', reg_fwMin: '', reg_fwMax: '', reg_sweep: true, reg_sweepTo: '', reg_fast: false,
     sh_on: false, sh_ratio: '100', sh_gapAddrMin: '300', sh_gapAddrMax: '1800',
     sub_on: false, sub_ratio: '100', sub_gapAddrMin: '120', sub_gapAddrMax: '900', sub_gapSameMin: '60', sub_gapSameMax: '600', sub_w1: '1', sub_w2: '1', sub_w3: '1', sub_kMin: '1', sub_kMax: '1',
     bo_on: false, bo_ratio: '100', bo_token: 'TP', bo_gapAddrMin: '180', bo_gapAddrMax: '1200', bo_gapSameMin: '60', bo_gapSameMax: '600', bo_cntMin: '1', bo_cntMax: '3', bo_amtMin: '', bo_amtMax: '', bo_totMin: '', bo_totMax: '', bo_pxMin: '', bo_pxMax: '', bo_pxDec: '3', bo_qtyDec: '2',
@@ -88,6 +88,7 @@ export function createBulk(d) {
     <div class="row">${rng2('reg', '批量注册间隔（注册完一个地址，到开始注册下一个地址之间等待，范围内随机）', '秒', ['必填', '必填'])}</div>
     <div class="row">${chk('reg_fund', '注册前由出资账号转入 BNB 付 gas（补足到下面的数量；注册不需要 USDT）')}${inp('reg_fundBnb', '每地址 BNB', { w: 90, ph: '入金时必填' })}${rng2('reg_fw', '入金后等待', '秒', ['入金时必填', '入金时必填'])}</div>
     <div class="row">${chk('reg_sweep', '注册后立即归集（绑定成功后，把该地址的 USDT 和剩余 BNB 转走，预留归集本身的 gas）')}${inp('reg_sweepTo', '归集地址（留空=出资账号/主地址）', { type: 'text', w: 330, ph: '0x…' })}</div>
+    <div class="row">${chk('reg_fast', '极速批量（固定推荐人：先统一流水线补足 BNB，再 6 并发绑定与归集，跳过等待间隔）')}</div>
     <p class="hint">合约规则：推荐人必须是根地址、股东、运营中心，或已经认购过。<b>链式</b>时上一个地址要先认购，下一个地址才能绑到它下面——单独的注册计划里如果链上限制开着，链式会在第 2 个地址前停下；链式要配合认购时请用下面的完整计划。</p>
     <div class="row"><button id="bkRegGen" class="primary">生成注册预览</button><button id="bkRegSim" class="primary">① 模拟注册</button><button id="bkRegExec" class="danger">② 执行注册（真实）</button><button id="bkRegStop">停止</button><span id="bkRegHint" class="hint"></span></div>
     <div id="bkRegPre"></div><div id="bkRegSummary"></div><div id="bkRegPlan"></div>
@@ -187,7 +188,7 @@ export function createBulk(d) {
     const sweep = !!c.reg_sweep; const sweepTo = String(c.reg_sweepTo || '').trim();
     if (sweep && sweepTo && !ethers.isAddress(sweepTo)) throw new Error('归集地址格式不对');
     if (sweep && sweepTo && /^0x0{40}$/i.test(sweepTo)) throw new Error('归集地址不能是零地址');
-    return { ...reg, idx, want, from, fund, fundBnb, fundU: 0, fw, sweep, sweepTo: sweepTo ? ethers.getAddress(sweepTo) : '' };
+    return { ...reg, idx, want, from, fund, fundBnb, fundU: 0, fw, sweep, sweepTo: sweepTo ? ethers.getAddress(sweepTo) : '', fast: !!c.reg_fast };
   }
   function parse(c) {
     const p = {
@@ -461,14 +462,17 @@ export function createBulk(d) {
     $('bkHint').textContent = B.running ? '运行中…' : !B.funder ? '先导入账号' : !B.plan ? '先生成计划' : B.simOk === simSig() ? '模拟已通过，可以执行。' : '需要先模拟当前计划';
   }
 
-  // ---------- 已注册检查（只读 isBound）----------
+  // ---------- 已注册检查（只读 isBound，Multicall3 批量 250/批，失败自动回退直连 10/批）----------
   async function boundMap(indices) {
     const p = prov(), c = C(), out = {}; const list = [...new Set(indices)];
-    for (let i = 0; i < list.length; i += 10) {
-      const part = list.slice(i, i + 10);
-      const res = await Promise.all(part.map(ix => p.call({ to: c.binding, data: BIND.encodeFunctionData('isBound', [sub(ix).address]) }).then(d => !!BIND.decodeFunctionResult('isBound', d)[0])));
-      part.forEach((ix, k) => { out[ix] = res[k]; });
-    }
+    if (!list.length) return out;
+    const calls = list.map(ix => ({ target: c.binding, callData: BIND.encodeFunctionData('isBound', [sub(ix).address]), allowFailure: true }));
+    const res = await E.batchCalls(p, calls, 250);
+    list.forEach((ix, k) => {
+      const r = res[k];
+      if (!r || !r.success || !r.returnData || r.returnData === '0x') throw new Error(`读取 isBound 失败（#${ix}）`);
+      out[ix] = !!BIND.decodeFunctionResult('isBound', r.returnData)[0];
+    });
     return out;
   }
   async function refreshBound() {
@@ -682,17 +686,17 @@ export function createBulk(d) {
   }
 
   // ---------- 注册计划（单独运行） ----------
-  const RG = { plan: null, results: {}, simOk: null };
-  const regSig = () => RG.plan && B.funder ? JSON.stringify({ f: B.funder.address, pay: payer() ? payer().address : '', t0: RG.plan.t0, i: RG.plan.rows.map(x => x.index), m: RG.plan.p.mode, r: RG.plan.p.root, b: RG.plan.p.fundBnb, sw: RG.plan.p.sweep ? (RG.plan.p.sweepTo || 'funder') : '' }) : '';
+  const RG = { plan: null, results: {}, simOk: null, bound: null, boundAt: 0 };
+  const regSig = () => RG.plan && B.funder ? JSON.stringify({ f: B.funder.address, pay: payer() ? payer().address : '', t0: RG.plan.t0, i: RG.plan.rows.map(x => x.index), m: RG.plan.p.mode, r: RG.plan.p.root, b: RG.plan.p.fundBnb, sw: RG.plan.p.sweep ? (RG.plan.p.sweepTo || 'funder') : '', fs: !!RG.plan.p.fast }) : '';
   // 从开始序号 from（默认 1）往后扫（只读 isBound），挑出 want 个未注册的；每次最多扫 20000 个
   async function pickUnbound(want, from = 1) {
     const out = []; let start = from; const SPAN = 20000; const MAXI = from + SPAN - 1;
     while (out.length < want && start <= MAXI) {
-      const batch = Array.from({ length: Math.min(50, MAXI - start + 1) }, (_, i) => start + i);
-      $('bkRegHint').textContent = `正在查找未注册的子地址：已查到第 ${start + 49} 个，找到 ${out.length}/${want}`;
+      const batch = Array.from({ length: Math.min(250, MAXI - start + 1) }, (_, i) => start + i);
+      $('bkRegHint').textContent = `正在查找未注册的子地址：已查到第 ${Math.min(start + 249, MAXI)} 个，找到 ${out.length}/${want}`;
       const m = await boundMap(batch);
       for (const ix of batch) { if (!m[ix]) out.push(ix); if (out.length >= want) break; }
-      start += 50;
+      start += 250;
     }
     if (out.length < want) throw new Error(`第 ${from}–${MAXI} 号子地址里只找到 ${out.length} 个未注册的`);
     return out;
@@ -701,7 +705,7 @@ export function createBulk(d) {
     if (B.running) return;
     try {
       CFG = readUi(); lsSet(K.cfg, CFG);
-      const q = parseRegStandalone(CFG); RG.bound = null;
+      const q = parseRegStandalone(CFG); RG.bound = null; RG.boundAt = 0;
       if (!B.root) throw new Error('请先导入账号（需要用助记词推出子地址，才能查哪些还没注册）');
       $('bkRegGen').disabled = true;
       try { q.idx = await pickUnbound(q.want, q.from); } finally { $('bkRegGen').disabled = false; $('bkRegHint').textContent = ''; }
@@ -712,8 +716,10 @@ export function createBulk(d) {
         row.t = t; rows.push(row);
         if (k < q.idx.length - 1) t += between(Math.random, q.gap) * 1000;
       });
+      const bInit = {}; q.idx.forEach(ix => { bInit[ix] = false; });
+      RG.bound = bInit; RG.boundAt = Date.now();
       RG.plan = { p: q, rows, t0: rows[0].tFund || rows[0].t }; RG.results = {}; RG.simOk = null;
-      lsSet(K.reg, { plan: RG.plan, results: RG.results }); renderReg(); updateButtons(); $('bkRegPre').innerHTML = ''; refreshBound();
+      lsSet(K.reg, { plan: RG.plan, results: RG.results }); renderReg(); updateButtons(); $('bkRegPre').innerHTML = '';
       logLine(`注册计划：从第 ${q.from} 号往后，自动挑出 ${rows.length} 个未注册子地址（序号 ${q.idx[0]}–${q.idx[q.idx.length - 1]}）`);
     } catch (e) { $('bkRegSummary').innerHTML = `<p class="err">生成失败：${esc(e.message)}</p>`; alert(e.message); }
   }
@@ -737,11 +743,14 @@ export function createBulk(d) {
     }).join('')}</table></div>`);
   }
   // 注册后归集：绑定成功后立刻把 USDT + 剩余 BNB 转到归集地址（复用钱包页归集的 planChildSweep 计算：先代币、后原生币，预留 gas）
-  async function sweepOne(w, sim, q, set, notes, step, ctxOf, already) {
+  async function sweepOne(w, sim, q, set, notes, step, ctxOf, already, opts = {}) {
     const p = prov(), c = C(); const to = q.sweepTo || payer().address;
     if (to.toLowerCase() === w.address.toLowerCase()) { notes.push('归集地址就是该地址本身，跳过归集'); return; }
-    const usdt = await bal(c.payToken, w.address);
-    let native = await p.getBalance(w.address);
+    const [usdt, rawNative] = await Promise.all([
+      opts.usdt !== undefined ? opts.usdt : bal(c.payToken, w.address),
+      opts.native !== undefined ? opts.native : p.getBalance(w.address),
+    ]);
+    let native = rawNative;
     const chainId = S.chains[BSC].chainId;
     if (sim && !already) { // 模拟时地址还没入金/绑定：按「入金数量 − 当前绑定 gas」估算展示
       let bindCost = 0n;
@@ -750,10 +759,10 @@ export function createBulk(d) {
       const assumed = q.fund ? toW(String(q.fundBnb)) : native;
       native = assumed > bindCost ? assumed - bindCost : 0n;
     }
-    let gasEst = 0n, gp = 0n;
+    let gasEst = 0n, gp = opts.gasPrice || 0n;
     if (usdt > 0n) {
       const qt = await E.quoteTx(p, w.address, { to: c.payToken, data: ERC.encodeFunctionData('transfer', [to, usdt]), value: 0n }, chainId);
-      if (qt.ok) { gasEst = qt.gas; gp = qt.gasPrice; }
+      if (qt.ok) { gasEst = qt.gas; gp = qt.gasPrice || gp; }
     }
     if (!gp) {
       const fee = await p.getFeeData(); gp = fee.gasPrice || 0n;
@@ -772,12 +781,20 @@ export function createBulk(d) {
     if (canTok) {
       await step(ctx, `归集 ${fmt(usdt)} USDT → ${short(to)}`, { to: c.payToken, data: ERC.encodeFunctionData('transfer', [to, usdt]), value: 0n }, 'sweepU', false);
     } else if (usdt > 0n) notes.push(`USDT ${fmt(usdt)} 未归集：BNB 不够付转账 gas 或无法预估`);
-    const left = await p.getBalance(w.address);
-    const dummy = left > 1n ? 1n : left;
-    const qn = dummy > 0n ? await E.quoteTx(p, w.address, { to, value: dummy }, chainId) : { ok: false };
-    const send = qn.ok && left > qn.gasCost ? left - qn.gasCost : 0n;
-    if (send > 0n) await step(ctx, `归集 ${fmt(send, 6)} BNB → ${short(to)}`, { to, value: send }, 'sweepB', false);
-    else notes.push('剩余 BNB 低于归集 gas，留在地址里');
+    const left = canTok ? await p.getBalance(w.address) : native;
+    const bnbGasLimit = 21000n;
+    const send = left > bnbGasLimit * gp ? left - bnbGasLimit * gp : 0n;
+    if (send > 0n) {
+      const res = await E.sendPipeline(ctx, [{
+        tx: { to, value: send },
+        label: `[注册 ${opts.index ?? ''}] 归集 ${fmt(send, 6)} BNB → ${short(to)}`,
+        key: 'sweepB',
+        gasLimit: bnbGasLimit,
+        onHash: hash => set({ tx: { sweepB: hash } }),
+      }]);
+      if (res[0].status === 'fail') { const err = new Error(`归集 BNB：${res[0].detail}`); err.tx = res[0].tx; err.pending = !!res[0].pending; throw err; }
+      notes.push(`归集 ${fmt(send, 6)} BNB → ${short(to)} ✓`);
+    } else notes.push('剩余 BNB 低于归集 gas，留在地址里');
   }
   async function runReg(mode) {
     if (!RG.plan || !B.funder) return alert('请先导入账号并生成注册预览');
@@ -785,93 +802,253 @@ export function createBulk(d) {
     const sim = mode === 'sim'; B.running = true; B.stop = false; updateButtons();
     const p = prov(), c = C(), q = RG.plan.p, rows = RG.plan.rows, chainId = S.chains[BSC].chainId;
     const root = q.root || B.funder.address;
+    const fastReal = !sim && q.mode === 'fixed' && (q.fast || (q.gap[1] === 0 && q.fw[1] === 0));
     let okN = 0, warnN = 0, skipN = 0, failN = 0; const top = [];
     const pg = PGR || { start() {}, at() {}, phase() {}, count() {}, end() {} };
     const cnt = () => pg.count({ ok: okN, warn: warnN, fail: failN, skip: skipN });
-    pg.start(rows.length, sim ? '注册模拟中' : '注册执行中'); pg.phase('预检中…');
+    pg.start(rows.length, sim ? '注册模拟中' : (fastReal ? '极速注册执行中' : '注册执行中')); pg.phase('预检中…');
     try {
-      const fee = await p.getFeeData(); const gp = fee.gasPrice || 0n;
-      const bmap = await boundMap(rows.map(x => x.index)); RG.bound = bmap; const states = rows.map(x => !!bmap[x.index]);
+      const reuseBound = sim && RG.bound && RG.boundAt && (Date.now() - RG.boundAt < 10000) && rows.every(x => typeof RG.bound[x.index] === 'boolean');
+      const [fee, bmap] = await Promise.all([
+        p.getFeeData(),
+        reuseBound ? Promise.resolve(RG.bound) : boundMap(rows.map(x => x.index)),
+      ]);
+      const gp = fee.gasPrice || 0n;
+      RG.bound = bmap; if (!reuseBound) RG.boundAt = Date.now();
+      const states = rows.map(x => !!bmap[x.index]);
       const todo = rows.filter((x, i) => !states[i]).length;
       const needB = q.fund ? toW(String(q.fundBnb)) * BigInt(todo) + BigInt(todo) * 70000n * gp : 0n, needU = 0n;
       const perAddrGas = (130000n + (q.sweep ? 2n * 70000n : 0n)) * gp; // 绑定 + 归集两笔的大致 gas
       if (B.useMaster && !masterW()) throw new Error('已勾选用主钱包出资，但还没有在「钱包」板块导入主钱包');
       const PA = payer().address;
-      const fbB = await p.getBalance(PA), fbU = await bal(c.payToken, PA);
-      let elig; try { elig = await inviterEligible(p, { contracts: c }, root); } catch (e) { elig = { ok: false, why: E.decodeErr(e) }; }
-      const bcfg = words(await p.call({ to: c.binding, data: SEL.finCfg })); const limitOn = (bcfg[2] || 0n) === 1n;
+      const [fbB, fbU, elig, bcfgRaw] = await Promise.all([
+        p.getBalance(PA),
+        bal(c.payToken, PA),
+        inviterEligible(p, { contracts: c }, root).catch(e => ({ ok: false, why: E.decodeErr(e) })),
+        p.call({ to: c.binding, data: SEL.finCfg }),
+      ]);
+      const bcfg = words(bcfgRaw); const limitOn = (bcfg[2] || 0n) === 1n;
       const okB = fbB >= needB, okU = fbU >= needU;
       const gates = []; if (!elig.ok) gates.push('推荐人：' + elig.why); if (q.fund && (!okB || !okU)) gates.push('出资账号余额不足');
       $('bkRegPre').innerHTML = `<p><b>预检</b>：待注册 ${todo} 个（已绑定 ${rows.length - todo} 个会跳过）${q.fund ? ` · 出资账号（${payerTag()} ${esc(short(PA))}）BNB 需 ≈ ${fmt(needB, 6)} 有 ${fmt(fbB, 6)} <span class="${okB ? 'ok' : 'err'}">${okB ? '够' : '不足'}</span>${needU ? ` · USDT 需 ${fmt(needU)} 有 ${fmt(fbU)} <span class="${okU ? 'ok' : 'err'}">${okU ? '够' : '不足'}</span>` : ''}${toW(String(q.fundBnb)) < perAddrGas ? ` <span class="warn">（每地址 ${q.fundBnb} BNB 可能不够付绑定${q.sweep ? '+归集' : ''}的 gas，按当前 gas 价约需 ${fmt(perAddrGas, 6)}）</span>` : ''}` : ''}${q.sweep ? `<br>注册后归集到 <span class="mono">${esc(sweepDest(q))}</span>` : ''}<br>
-        推荐人 ${esc(short(root))}：<span class="${elig.ok ? 'ok' : 'err'}">${esc(elig.why || '可用')}</span>${q.mode === 'chain' && limitOn ? '<br><span class="warn">链式 + 合约推荐人限制开着：上一个地址没认购时，下一个地址无法绑到它下面，执行会在那里停下。</span>' : ''}</p>`;
+        推荐人 ${esc(short(root))}：<span class="${elig.ok ? 'ok' : 'err'}">${esc(elig.why || '可用')}</span>${q.mode === 'chain' && limitOn ? '<br><span class="warn">链式 + 合约推荐人限制开着：上一个地址没认购时，下一个地址无法绑到它下面，执行会在那里停下。</span>' : ''}${fastReal ? '<br><span class="ok">将使用极速批量：先流水线补足 BNB，再 6 并发绑定与归集（跳过等待间隔）。</span>' : ''}</p>`;
       if (!sim && gates.length) throw new Error('预检未通过：' + gates.join('；'));
       const shift = sim ? 0 : Math.max(0, Date.now() + 5000 - RG.plan.t0);
       const nonces = {};
       const simFund = sim && q.fund ? toW(String(q.fundBnb)) : null; // 模拟：子地址按「已入金」余额计算 gas
       const ctxOf = async w => { if (!sim && nonces[w.address] === undefined) nonces[w.address] = await p.getTransactionCount(w.address, 'pending'); return { wallet: w, mode, chainId, scope: {}, onPhase: t => pg.phase(t), nextNonce: async () => nonces[w.address]++, simMinBal: simFund && w.address !== PA ? simFund : undefined }; };
-      const fctx = await ctxOf(payer());
-      let rrT = null; const rerender = () => { if (!sim) return renderReg(); if (!rrT) rrT = setTimeout(() => { rrT = null; renderReg(); }, 300); };
-      // 一个地址的完整流程；返回 'stop' 表示停止后续
-      const doRow = async i => {
-        if (B.stop) return 'stop';
-        const x = rows[i], w = sub(x.index), prev = RG.results[x.index];
-        if (!sim && prev && (prev.status === 'done' || prev.status === 'skip')) return;
-        const set = patch => { const { tx, ...rest } = patch; const r = RG.results[x.index] = Object.assign({ txs: {} }, RG.results[x.index], rest); if (tx) Object.assign(r.txs, tx); rerender(); };
-        const waitTo = async at => { while (!sim && Date.now() < at && !B.stop) { $('bkRegHint').textContent = `等待 #${i + 1}（序号 ${x.index}），还剩 ${dur(at - Date.now())}`; pg.phase(`按计划时间等待，还剩 ${dur(at - Date.now())}`, { noTimer: true }); await sleep(Math.min(1000, at - Date.now())); } };
-        const notes = []; let dep = false;
-        const step = async (ctx, label, tx, key, depOk) => {
-          const r = await E.sendOrSim(ctx, tx, `[注册 ${x.index}] ${label}`);
-          if (r.tx) set({ tx: { [key]: r.tx } });
-          if (r.status === 'fail') { const err = new Error(`${label}：${r.detail}`); err.tx = r.tx; err.pending = !!r.pending; throw err; }
-          if (r.status === 'sim-fail') { if (depOk) { dep = true; notes.push(`${label}：依赖前一个地址上链，模拟无法验证`); return; } throw new Error(`${label}：模拟回滚 ${r.detail}`); }
-          notes.push(`${label} ✓`);
+      let rrT = null; const rerender = () => { if (!sim && !fastReal) return renderReg(); if (!rrT) rrT = setTimeout(() => { rrT = null; renderReg(); }, 300); };
+      if (fastReal) {
+        if (!gp) throw new Error('读不到当前 gas 价格');
+        const pendingItems = rows.map((x, i) => ({ x, i, w: sub(x.index) })).filter(({ x }) => {
+          const prev = RG.results[x.index];
+          return !(prev && (prev.status === 'done' || prev.status === 'skip'));
+        });
+        const setAt = (ix, patch) => {
+          const { tx, ...rest } = patch;
+          const r = RG.results[ix] = Object.assign({ txs: {} }, RG.results[ix], rest);
+          if (tx) Object.assign(r.txs, tx);
+          rerender();
         };
-        // 已注册：不入金、不注册；勾了归集才归集
-        const skipBound = async why => {
-          if (q.sweep) { set({ status: 'running', text: (sim ? '模拟' : '执行') + '归集中…' }); try { await sweepOne(w, sim, q, set, notes, step, ctxOf, true); } catch (e) { notes.push('归集失败：' + E.decodeErr(e)); } }
-          set({ status: 'skip', text: why + (notes.length ? '；' + notes.join('；') : '') }); skipN++;
-        };
-        if (!(sim && q.mode !== 'chain')) pg.at(i + 1, `序号 ${x.index} ${short(w.address)}`);
-        if (states[i]) { await skipBound('已注册，跳过（不入金、不注册）'); lsSet(K.reg, { plan: RG.plan, results: RG.results }); return; }
-        set({ status: 'running', text: sim ? '模拟中…' : '执行中…' });
-        try {
-          if (q.fund) {
-            await waitTo(x.tFund + shift); if (B.stop) return 'stop';
-            if (!sim && !!BIND.decodeFunctionResult('isBound', await p.call({ to: c.binding, data: BIND.encodeFunctionData('isBound', [w.address]) }))[0]) { await skipBound('入金前复查：已注册，跳过（未入金）'); lsSet(K.reg, { plan: RG.plan, results: RG.results }); return; }
-            const hb = await p.getBalance(w.address), tb = toW(String(q.fundBnb));
-            if (tb > hb) await step(fctx, `入金 ${fmt(tb - hb, 6)} BNB`, { to: w.address, value: tb - hb }, 'BNB', false);
-          }
-          await waitTo(x.t + shift); if (B.stop) return 'stop';
-          if (!sim && !q.fund && !!BIND.decodeFunctionResult('isBound', await p.call({ to: c.binding, data: BIND.encodeFunctionData('isBound', [w.address]) }))[0]) { await skipBound('注册前复查：已注册，跳过'); lsSet(K.reg, { plan: RG.plan, results: RG.results }); return; }
-          const ref = x.refIdx != null ? sub(x.refIdx).address : root;
-          if (!sim && x.refIdx != null) { const el = await inviterEligible(p, { contracts: c }, ref); if (!el.ok) throw new Error('上一个地址还不能当推荐人：' + el.why); }
-          await step(await ctxOf(w), `绑定推荐人 ${short(ref)}`, { to: c.binding, data: BIND.encodeFunctionData('bind', [ref]), value: 0n }, 'bind', sim && x.refIdx != null);
-          if (!sim) { const ok = !!BIND.decodeFunctionResult('isBound', await p.call({ to: c.binding, data: BIND.encodeFunctionData('isBound', [w.address]) }))[0]; if (!ok) throw new Error('交易已确认但链上 isBound 仍为否'); }
-          if (q.sweep && !dep) await sweepOne(w, sim, q, set, notes, step, ctxOf);
-          if (sim) { if (dep) { warnN++; set({ status: 'simwarn', text: '模拟：' + notes.join('；') }); } else { okN++; set({ status: 'simok', text: '模拟通过：' + notes.join('；') }); } }
-          else { okN++; set({ status: 'done', text: notes.join('；') }); }
-        } catch (e) {
-          failN++; set({ status: 'failed', text: E.decodeErr(e) });
-          if (!sim) {
-            const go = await confirmDialog('本地址失败，是否继续？', `<p>序号 ${x.index} <span class="mono">${esc(short(w.address))}</span> 未完成：</p><p class="err">${esc(E.decodeErr(e))}</p>${e.tx ? `<p>交易：${explorerTx(e.tx, BSC)}</p>` : ''}<p class="hint">${q.mode === 'chain' ? '链式绑定下，上一个失败后通常不应继续。' : ''}默认请停止，先到区块浏览器核对。若确定可以跳过这个地址，再继续下一个。</p>`, { okText: '跳过并继续下一地址', cancelText: '停止后续' });
-            if (!go) { top.push('出错已停止：' + E.decodeErr(e)); return 'stop'; }
-            top.push(`序号 ${x.index} 已跳过：` + E.decodeErr(e));
+        const addrList = pendingItems.map(it => it.w.address);
+        pg.phase('一次性批量读取子地址余额…');
+        const tokKey = c.payToken.toLowerCase();
+        const balSnap = addrList.length ? await E.balances(p, addrList, q.sweep ? [c.payToken] : []) : {};
+        for (const it of pendingItems) {
+          const entry = balSnap[it.w.address] || (balSnap[it.w.address] = {});
+          if (entry.native == null) entry.native = await p.getBalance(it.w.address);
+          if (q.sweep && entry[tokKey] == null) entry[tokKey] = await bal(c.payToken, it.w.address);
+        }
+        // 第一阶段：统一流水线补足 BNB
+        const fundFailed = new Set();
+        if (q.fund && pendingItems.length) {
+          const tb = toW(String(q.fundBnb));
+          const fundJobs = pendingItems
+            .filter(it => !states[it.i] && balSnap[it.w.address].native < tb)
+            .map(it => ({ ...it, delta: tb - balSnap[it.w.address].native }));
+          if (fundJobs.length) {
+            if (typeof runAirdropPipeline !== 'function') throw new Error('缺少流水线模块 runAirdropPipeline');
+            const fundGasLimit = E.gasPad(21000n);
+            const funder = payer();
+            const startNonce = await p.getTransactionCount(funder.address, 'pending');
+            let fk = 0;
+            pg.phase(`第一阶段：流水线补足 ${fundJobs.length} 个地址 BNB…`);
+            const out = await runAirdropPipeline(fundJobs, startNonce, {
+              pollMs: 1000, maxWaitMs: 180000,
+              broadcast: async (job, nonce) => {
+                pg.at(++fk, `补足 BNB #${job.x.index} ${short(job.w.address)}`);
+                const sent = await funder.sendTransaction({ to: job.w.address, value: job.delta, nonce, gasLimit: fundGasLimit, gasPrice: gp, chainId });
+                return { hash: sent.hash };
+              },
+              record: (job, hash) => {
+                setAt(job.x.index, { status: 'running', text: `补足 ${fmt(job.delta, 6)} BNB 已广播，待确认…`, tx: { BNB: hash } });
+              },
+              getReceipt: h => p.getTransactionReceipt(h),
+              onUpdate: (job, u) => {
+                if (u.st === 'confirmed') {
+                  balSnap[job.w.address].native += job.delta;
+                  setAt(job.x.index, { status: 'running', text: `补足 ${fmt(job.delta, 6)} BNB ✓，等待绑定…`, tx: { BNB: u.hash } });
+                } else if (u.st === 'broadcast-failed') {
+                  fundFailed.add(job.w.address.toLowerCase());
+                  setAt(job.x.index, { status: 'failed', text: '补足 BNB 广播失败：' + E.decodeErr(u.error) });
+                } else if (u.st === 'receipt-failed') {
+                  fundFailed.add(job.w.address.toLowerCase());
+                  setAt(job.x.index, { status: 'failed', text: '补足 BNB 链上失败（已回滚）', tx: { BNB: u.hash } });
+                }
+              },
+            });
+            for (const job of out.notSent) {
+              fundFailed.add(job.w.address.toLowerCase());
+              setAt(job.x.index, { status: 'failed', text: '补足 BNB 未广播（前面失败已停止）' });
+            }
+            for (const job of out.pending) {
+              const target = job.item || job;
+              fundFailed.add(target.w.address.toLowerCase());
+              setAt(target.x.index, { status: 'failed', text: '补足 BNB 等待确认超时（请先到浏览器核对）' });
+            }
+            lsSet(K.reg, { plan: RG.plan, results: RG.results });
           }
         }
-        lsSet(K.reg, { plan: RG.plan, results: RG.results });
-      };
-      // 模拟 + 固定推荐人：各地址互不依赖，同时跑 6 个，速度快很多；链式和真实执行仍逐个按顺序来
-      let doneN = 0; const progress = () => { cnt(); if (sim) $('bkRegHint').textContent = `模拟中 ${doneN}/${rows.length}`; if (sim && q.mode !== 'chain') pg.at(doneN, '同时模拟 6 个'); };
-      if (sim && q.mode !== 'chain') {
-        let next = 0;
-        const worker = async () => { while (next < rows.length && !B.stop) { const i = next++; await doRow(i); doneN++; progress(); } };
-        await Promise.all(Array.from({ length: Math.min(6, rows.length) }, worker));
+        // 第二阶段：6 并发绑定与归集
+        const sweepTo = q.sweepTo || PA;
+        let doneN = 0, next = 0;
+        const doFastRow = async it => {
+          const { x, i, w } = it;
+          const addr = w.address;
+          if (fundFailed.has(addr.toLowerCase())) { failN++; return; }
+          const set = patch => setAt(x.index, patch);
+          const notes = [];
+          const snap = balSnap[addr] || { native: 0n };
+          const usdt0 = q.sweep ? (snap[tokKey] ?? 0n) : 0n;
+          const step = async (ctx, label, tx, key) => {
+            const r = await E.sendOrSim(ctx, tx, `[注册 ${x.index}] ${label}`);
+            if (r.tx) set({ tx: { [key]: r.tx } });
+            if (r.status === 'fail') { const err = new Error(`${label}：${r.detail}`); err.tx = r.tx; err.pending = !!r.pending; throw err; }
+            notes.push(`${label} ✓`);
+          };
+          const sweepFast = async (already) => {
+            if (sweepTo.toLowerCase() === addr.toLowerCase()) { notes.push('归集地址就是该地址本身，跳过归集'); return; }
+            if (usdt0 === 0n) {
+              const left = already ? snap.native : await p.getBalance(addr);
+              const bnbGasLimit = 21000n;
+              const send = left > bnbGasLimit * gp ? left - bnbGasLimit * gp : 0n;
+              if (send > 0n) {
+                const sres = await E.sendPipeline({ wallet: w, mode: 'real', chainId, scope: {}, onPhase: t => pg.phase(t) }, [{
+                  tx: { to: sweepTo, value: send },
+                  label: `[注册 ${x.index}] 归集 ${fmt(send, 6)} BNB → ${short(sweepTo)}`,
+                  key: 'sweepB',
+                  gasLimit: bnbGasLimit,
+                  onHash: hash => set({ tx: { sweepB: hash } }),
+                }]);
+                if (sres[0].status === 'fail') { const err = new Error(`归集 BNB：${sres[0].detail}`); err.tx = sres[0].tx; err.pending = !!sres[0].pending; throw err; }
+                notes.push(`归集 ${fmt(send, 6)} BNB → ${short(sweepTo)} ✓`);
+              } else notes.push('剩余 BNB 低于归集 gas，留在地址里');
+            } else {
+              await sweepOne(w, false, q, set, notes, step, ctxOf, already, { usdt: usdt0, gasPrice: gp, index: x.index });
+            }
+          };
+          try {
+            if (states[i]) {
+              if (q.sweep) { set({ status: 'running', text: '执行归集中…' }); await sweepFast(true); }
+              set({ status: 'skip', text: '已注册，跳过（不入金、不注册）' + (notes.length ? '；' + notes.join('；') : '') });
+              skipN++;
+            } else {
+              set({ status: 'running', text: '绑定中…' });
+              const bres = await E.sendPipeline({ wallet: w, mode: 'real', chainId, scope: {}, onPhase: t => pg.phase(t) }, [{
+                tx: { to: c.binding, data: BIND.encodeFunctionData('bind', [root]), value: 0n },
+                label: `[注册 ${x.index}] 绑定推荐人 ${short(root)}`,
+                key: 'bind',
+                gasLimit: 250000n,
+                onHash: hash => set({ tx: { bind: hash } }),
+              }]);
+              if (bres[0].status === 'fail') { const err = new Error(`绑定推荐人：${bres[0].detail}`); err.tx = bres[0].tx; err.pending = !!bres[0].pending; throw err; }
+              notes.push(`绑定推荐人 ${short(root)} ✓`);
+              if (q.sweep) { set({ status: 'running', text: '归集中…' }); await sweepFast(false); }
+              okN++; set({ status: 'done', text: notes.join('；') });
+            }
+          } catch (e) {
+            failN++; set({ status: 'failed', text: E.decodeErr(e) });
+            top.push(`序号 ${x.index} 失败：` + E.decodeErr(e));
+          }
+          lsSet(K.reg, { plan: RG.plan, results: RG.results });
+        };
+        const worker = async () => {
+          while (next < pendingItems.length && !B.stop) {
+            const it = pendingItems[next++];
+            await doFastRow(it);
+            doneN++; cnt(); $('bkRegHint').textContent = `极速执行 ${doneN}/${pendingItems.length}`; pg.at(doneN, '极速批量（6 并发）');
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(6, pendingItems.length) }, worker));
         if (B.stop) top.push('已手动停止');
       } else {
-        for (let i = 0; i < rows.length; i++) {
-          if (B.stop) { top.push('已手动停止'); break; }
-          if (await doRow(i) === 'stop') break;
-          doneN++; progress();
+        const fctx = await ctxOf(payer());
+        // 一个地址的完整流程；返回 'stop' 表示停止后续
+        const doRow = async i => {
+          if (B.stop) return 'stop';
+          const x = rows[i], w = sub(x.index), prev = RG.results[x.index];
+          if (!sim && prev && (prev.status === 'done' || prev.status === 'skip')) return;
+          const set = patch => { const { tx, ...rest } = patch; const r = RG.results[x.index] = Object.assign({ txs: {} }, RG.results[x.index], rest); if (tx) Object.assign(r.txs, tx); rerender(); };
+          const waitTo = async at => {
+            const ms = at - Date.now();
+            while (!sim && Date.now() < at && !B.stop) { $('bkRegHint').textContent = `等待 #${i + 1}（序号 ${x.index}），还剩 ${dur(at - Date.now())}`; pg.phase(`按计划时间等待，还剩 ${dur(at - Date.now())}`, { noTimer: true }); await sleep(Math.min(1000, at - Date.now())); }
+            return ms > 5000;
+          };
+          const notes = []; let dep = false;
+          const step = async (ctx, label, tx, key, depOk) => {
+            const r = await E.sendOrSim(ctx, tx, `[注册 ${x.index}] ${label}`);
+            if (r.tx) set({ tx: { [key]: r.tx } });
+            if (r.status === 'fail') { const err = new Error(`${label}：${r.detail}`); err.tx = r.tx; err.pending = !!r.pending; throw err; }
+            if (r.status === 'sim-fail') { if (depOk) { dep = true; notes.push(`${label}：依赖前一个地址上链，模拟无法验证`); return; } throw new Error(`${label}：模拟回滚 ${r.detail}`); }
+            notes.push(`${label} ✓`);
+          };
+          // 已注册：不入金、不注册；勾了归集才归集
+          const skipBound = async why => {
+            if (q.sweep) { set({ status: 'running', text: (sim ? '模拟' : '执行') + '归集中…' }); try { await sweepOne(w, sim, q, set, notes, step, ctxOf, true, { gasPrice: gp, index: x.index }); } catch (e) { notes.push('归集失败：' + E.decodeErr(e)); } }
+            set({ status: 'skip', text: why + (notes.length ? '；' + notes.join('；') : '') }); skipN++;
+          };
+          if (!(sim && q.mode !== 'chain')) pg.at(i + 1, `序号 ${x.index} ${short(w.address)}`);
+          if (states[i]) { await skipBound('已注册，跳过（不入金、不注册）'); lsSet(K.reg, { plan: RG.plan, results: RG.results }); return; }
+          set({ status: 'running', text: sim ? '模拟中…' : '执行中…' });
+          try {
+            if (q.fund) {
+              const longWait = await waitTo(x.tFund + shift); if (B.stop) return 'stop';
+              if (!sim && longWait && !!BIND.decodeFunctionResult('isBound', await p.call({ to: c.binding, data: BIND.encodeFunctionData('isBound', [w.address]) }))[0]) { await skipBound('入金前复查：已注册，跳过（未入金）'); lsSet(K.reg, { plan: RG.plan, results: RG.results }); return; }
+              const hb = await p.getBalance(w.address), tb = toW(String(q.fundBnb));
+              if (tb > hb) await step(fctx, `入金 ${fmt(tb - hb, 6)} BNB`, { to: w.address, value: tb - hb }, 'BNB', false);
+            }
+            const longWait2 = await waitTo(x.t + shift); if (B.stop) return 'stop';
+            if (!sim && !q.fund && longWait2 && !!BIND.decodeFunctionResult('isBound', await p.call({ to: c.binding, data: BIND.encodeFunctionData('isBound', [w.address]) }))[0]) { await skipBound('注册前复查：已注册，跳过'); lsSet(K.reg, { plan: RG.plan, results: RG.results }); return; }
+            const ref = x.refIdx != null ? sub(x.refIdx).address : root;
+            if (!sim && x.refIdx != null) { const el = await inviterEligible(p, { contracts: c }, ref); if (!el.ok) throw new Error('上一个地址还不能当推荐人：' + el.why); }
+            await step(await ctxOf(w), `绑定推荐人 ${short(ref)}`, { to: c.binding, data: BIND.encodeFunctionData('bind', [ref]), value: 0n }, 'bind', sim && x.refIdx != null);
+            if (!sim) { const ok = !!BIND.decodeFunctionResult('isBound', await p.call({ to: c.binding, data: BIND.encodeFunctionData('isBound', [w.address]) }))[0]; if (!ok) throw new Error('交易已确认但链上 isBound 仍为否'); }
+            if (q.sweep && !dep) await sweepOne(w, sim, q, set, notes, step, ctxOf, false, { gasPrice: gp, index: x.index });
+            if (sim) { if (dep) { warnN++; set({ status: 'simwarn', text: '模拟：' + notes.join('；') }); } else { okN++; set({ status: 'simok', text: '模拟通过：' + notes.join('；') }); } }
+            else { okN++; set({ status: 'done', text: notes.join('；') }); }
+          } catch (e) {
+            failN++; set({ status: 'failed', text: E.decodeErr(e) });
+            if (!sim) {
+              const go = await confirmDialog('本地址失败，是否继续？', `<p>序号 ${x.index} <span class="mono">${esc(short(w.address))}</span> 未完成：</p><p class="err">${esc(E.decodeErr(e))}</p>${e.tx ? `<p>交易：${explorerTx(e.tx, BSC)}</p>` : ''}<p class="hint">${q.mode === 'chain' ? '链式绑定下，上一个失败后通常不应继续。' : ''}默认请停止，先到区块浏览器核对。若确定可以跳过这个地址，再继续下一个。</p>`, { okText: '跳过并继续下一地址', cancelText: '停止后续' });
+              if (!go) { top.push('出错已停止：' + E.decodeErr(e)); return 'stop'; }
+              top.push(`序号 ${x.index} 已跳过：` + E.decodeErr(e));
+            }
+          }
+          lsSet(K.reg, { plan: RG.plan, results: RG.results });
+        };
+        // 模拟 + 固定推荐人：各地址互不依赖，同时跑 6 个，速度快很多；链式和普通真实执行仍逐个按顺序来
+        let doneN = 0; const progress = () => { cnt(); if (sim) $('bkRegHint').textContent = `模拟中 ${doneN}/${rows.length}`; if (sim && q.mode !== 'chain') pg.at(doneN, '同时模拟 6 个'); };
+        if (sim && q.mode !== 'chain') {
+          let next = 0;
+          const worker = async () => { while (next < rows.length && !B.stop) { const i = next++; await doRow(i); doneN++; progress(); } };
+          await Promise.all(Array.from({ length: Math.min(6, rows.length) }, worker));
+          if (B.stop) top.push('已手动停止');
+        } else {
+          for (let i = 0; i < rows.length; i++) {
+            if (B.stop) { top.push('已手动停止'); break; }
+            if (await doRow(i) === 'stop') break;
+            doneN++; progress();
+          }
         }
       }
       renderReg(); cnt(); pg.end(`注册${sim ? '模拟' : '执行'}结束：通过 ${okN} · 失败 ${failN}${top.length ? ' · ' + top.join('；') : ''}`, failN ? 'err' : 'ok');
@@ -885,9 +1062,10 @@ export function createBulk(d) {
   async function regExecute() {
     if (!RG.plan || RG.simOk !== regSig()) return alert('请先对当前注册预览完成一次模拟（预检通过）再执行');
     const q = RG.plan.p;
+    const isFast = q.mode === 'fixed' && (q.fast || (q.gap[1] === 0 && q.fw[1] === 0));
     const ok = await confirmDialog('确认真实执行（注册计划）', `<p class="err"><b>⚠️ 将广播真实交易（${q.fund ? '入金 + ' : ''}绑定推荐人${q.sweep ? ' + 归集' : ''}），绑定不可撤销。</b></p>
-      <p>出资账号（${payerTag()}）：<span class="mono">${esc(payer().address)}</span><br>地址 <b>${RG.plan.rows.length}</b> 个 · 方式 ${q.mode === 'chain' ? '链式' : '固定推荐人 ' + esc(q.root || B.funder.address)}<br>
-      ${q.sweep ? `<b>注册后归集到：</b><span class="mono">${esc(sweepDest(q))}</span>${q.sweepTo ? ' <span class="warn">（指定地址，请再核对一遍）</span>' : '（出资账号/主地址）'}<br>每个地址绑定成功后立刻把 USDT 和剩余 BNB 转过去；余额不够付 gas 的跳过。<br>` : ''}已绑定的地址自动跳过；本页必须一直开着。<br>每一笔都会重新 estimateGas（加 20% 缓冲）、读取当前 gas 价，并在发送前检查发送方 BNB；一笔确认成功（回执 status=1）后才进行下一步或下一个地址；nonce 每次从链上 pending 读取。某一笔失败或等待确认超时会停下，可选择停止后续或跳过该地址继续。</p>`, { requireType: true, okText: '确认执行' });
+      <p>出资账号（${payerTag()}）：<span class="mono">${esc(payer().address)}</span><br>地址 <b>${RG.plan.rows.length}</b> 个 · 方式 ${q.mode === 'chain' ? '链式' : '固定推荐人 ' + esc(q.root || B.funder.address)}${isFast ? ' · <b>极速批量</b>' : ''}<br>
+      ${q.sweep ? `<b>注册后归集到：</b><span class="mono">${esc(sweepDest(q))}</span>${q.sweepTo ? ' <span class="warn">（指定地址，请再核对一遍）</span>' : '（出资账号/主地址）'}<br>每个地址绑定成功后立刻把 USDT 和剩余 BNB 转过去；余额不够付 gas 的跳过。<br>` : ''}已绑定的地址自动跳过；本页必须一直开着。<br>${isFast ? '极速批量：先一次性批量查余额并用流水线补足 BNB，再 6 并发发送绑定（固定 gas 上限 250000）与归集（纯 BNB 归集固定 21000）；单地址失败不影响其他地址，结束后统一查看结果。' : '每一笔都会重新 estimateGas（加 20% 缓冲）、读取当前 gas 价，并在发送前检查发送方 BNB；一笔确认成功（回执 status=1）后才进行下一步或下一个地址；nonce 每次从链上 pending 读取。某一笔失败或等待确认超时会停下，可选择停止后续或跳过该地址继续。'}</p>`, { requireType: true, okText: '确认执行' });
     if (ok) await runReg('real');
   }
 
