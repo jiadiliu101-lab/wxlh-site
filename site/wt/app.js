@@ -1,7 +1,7 @@
 import * as ethers from './vendor/ethers.min.js';
-import { createEngine } from './engine.js?v=49fd0684';
+import { createEngine } from './engine.js?v=5982d1a8';
 import { createRandSub } from './randsub.js?v=f6fd6910';
-import { createBulk } from './bulk.js?v=a8861f95';
+import { createBulk } from './bulk.js?v=9e6cb45b';
 import { createAirdrop, runAirdropPipeline } from './airdrop.js?v=e5d5bed0';
 import { createProgress } from './progress.js?v=ec18ff0d';
 
@@ -77,7 +77,7 @@ const modeHtml = () => S.mode === 'real' ? '<p class="err"><b>⚠️ 真实模�
 
 // ---------------- 初始化 ----------------
 async function init() {
-  S.presets = await (await fetch('/wt/presets.json?v=67fe04fc', { cache: 'no-store' })).json();
+  S.presets = await (await fetch('/wt/presets.json?v=eb8e0e40', { cache: 'no-store' })).json();
   loadChains(); loadDapps();
   const ui = JSON.parse(localStorage.getItem(LS.ui) || '{}');
   if (ui.chainKey && S.chains[ui.chainKey]) S.chainKey = ui.chainKey;
@@ -930,6 +930,7 @@ async function batchAction() {
     if (inviterOverride) scope.inviter = inviterOverride;
     if (eligible) { scope.inviterEligible = eligible.ok ? 'true' : 'false'; scope.inviterMsg = eligible.why || ''; }
     const ctx = { wallet, mode: S.mode, chainId: S.chains[ck].chainId, scope, readCache: batchAction._readCache ||= new Map(), auth: auth[r.w.address.toLowerCase()], onPhase: t => pg.phase(t),
+      pipeline: a.id === 'subscribe' || a.id === 'chainBindSub',   // 绑定+授权+认购连续广播集中确认（真实模式）
       simMinBal: topup && S.mode === 'sim' && r.w.address.toLowerCase() !== S.master?.address.toLowerCase() ? topup.bnbTarget : undefined,
       nextNonce: async () => { if (nonce === null) nonce = await p.getTransactionCount(wallet.address, 'pending'); return nonce++; } };
     try {

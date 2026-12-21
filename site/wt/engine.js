@@ -148,9 +148,11 @@ export function createEngine(ethers, io = {}) {
       return prov;
     };
     if (urls.length <= 1) return mk(urls[0]);
+    // pollingInterval 必须传构造选项：FallbackProvider 的 pollingInterval 只有 getter，
+    // 只设内层节点时 sent.wait() 仍按外层默认 4 秒轮询
     return new ethers.FallbackProvider(
       urls.map((u, i) => ({ provider: mk(u), priority: i + 1, stallTimeout: 2000, weight: 1 })),
-      chainId, { quorum: 1 });
+      chainId, { quorum: 1, pollingInterval: 1000 });
   }
 
   async function tokenMeta(provider, address) {
@@ -250,6 +252,92 @@ export function createEngine(ethers, io = {}) {
     return { status: 'ok', tx: sent.hash, detail: `已确认 区块 ${rc.blockNumber} · ${feeNote}` };
   }
 
+  // ---------- 流水线发送（同一钱包多笔依赖交易，如绑定→授权→认购）----------
+  // 按 nonce 递增连续广播、不逐笔等确认，广播完集中并行查回执（1 秒一轮）。
+  // 后一笔依赖前一笔上链状态（如认购依赖绑定+授权），广播前 estimateGas 会回滚，
+  // 所以每笔必须由调用方给固定 gasLimit 上限（实际消耗以回执为准，多余不扣）。
+  // items: [{tx:{to,data,value}, label, gasLimit, key?, onHash?(hash)}]
+  // 返回与 items 等长的结果数组 [{status:'ok'|'fail', tx?, detail, pending?, notSent?}]。
+  // 广播失败同 nonce 重发一次；仍失败则停下后续广播（防 nonce 空洞），已广播的照常查回执。
+  async function sendPipeline(ctx, items) {
+    const { wallet } = ctx;
+    const provider = wallet.provider;
+    const phase = t => { try { if (typeof ctx.onPhase === 'function') ctx.onPhase(t); } catch {} };
+    const results = items.map(it => ({ status: 'fail', detail: '未执行', key: it.key, label: it.label }));
+    if (!items.length) return results;
+    phase('一次性查 gas 价 / 余额 / nonce…');
+    let fee, bal, startNonce = null;
+    try {
+      [fee, bal] = await Promise.all([provider.getFeeData(), provider.getBalance(wallet.address)]);
+      if (typeof ctx.nextNonce !== 'function') startNonce = await provider.getTransactionCount(wallet.address, 'pending');
+    } catch (e) {
+      results.forEach(r => { r.detail = '发送前读取失败，未广播任何一笔：' + decodeErr(e); });
+      return results;
+    }
+    const gp = feeUnit(fee, ctx.chainId);
+    if (!gp || gp === 0n) { results.forEach(r => { r.detail = '读不到当前网络 gas 价格，未广播任何一笔'; }); return results; }
+    const need = items.reduce((s, it) => s + BigInt(it.tx.value || 0n) + BigInt(it.gasLimit) * gp, 0n);
+    if (bal < need) {
+      results.forEach(r => { r.insufficient = true; r.detail = `发送方 BNB 不足：有 ${ethers.formatEther(bal)}，${items.length} 笔合计上限需要 ${ethers.formatEther(need)}（固定 gas 上限 × ${ethers.formatUnits(gp, 'gwei')} gwei，实际消耗会少于上限），未广播任何一笔`; });
+      return results;
+    }
+    const sent = [];   // {i, hash, nonce}
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      let nonce;
+      try { nonce = typeof ctx.nextNonce === 'function' ? await ctx.nextNonce() : startNonce++; }
+      catch (e) { results[i].detail = '读取 nonce 失败，已停下后续广播：' + decodeErr(e); break; }
+      const req = { ...it.tx, nonce, gasLimit: BigInt(it.gasLimit), chainId: ctx.chainId };
+      if (fee.maxFeePerGas && ctx.chainId !== 56) {
+        req.maxFeePerGas = fee.maxFeePerGas;
+        req.maxPriorityFeePerGas = fee.maxPriorityFeePerGas ?? fee.maxFeePerGas;
+      } else req.gasPrice = gp;
+      phase(`连续广播 ${i + 1}/${items.length}：${it.label}…`);
+      let hash = null, lastErr = null;
+      for (let attempt = 0; attempt < 2 && !hash; attempt++) {
+        try { hash = (await wallet.sendTransaction(req)).hash; } catch (e) { lastErr = e; }
+      }
+      if (!hash) {
+        results[i].detail = `广播失败（同 nonce ${nonce} 重发仍失败，已停下后续广播）：` + decodeErr(lastErr);
+        for (let j = i + 1; j < items.length; j++) { results[j].notSent = true; results[j].detail = '前面广播失败后已停止，未广播'; }
+        break;
+      }
+      sent.push({ i, hash, nonce });
+      results[i].tx = hash;
+      if (ctx.scope) ctx.scope.lastTx = hash;
+      try { if (typeof it.onHash === 'function') it.onHash(hash); } catch {}
+      log(`[${wallet.address}] ${it.label} 已广播 ${hash}（nonce ${nonce}，流水线 ${i + 1}/${items.length}）`);
+    }
+    if (sent.length) {
+      phase(`已广播 ${sent.length} 笔，集中查回执…`);
+      const pending = new Map(sent.map(s => [s.hash, s]));
+      const end = Date.now() + 180000;
+      while (pending.size && Date.now() < end) {
+        await Promise.all([...pending.values()].map(async s => {
+          let rc = null;
+          try { rc = await provider.getTransactionReceipt(s.hash); } catch {}
+          if (!rc) return;
+          pending.delete(s.hash);
+          const it = items[s.i];
+          if (rc.status === 1) {
+            results[s.i] = { status: 'ok', tx: s.hash, key: it.key, label: it.label,
+              detail: `已确认 区块 ${rc.blockNumber} · 实际 gas ${rc.gasUsed}（上限 ${it.gasLimit}）· ${ethers.formatUnits(gp, 'gwei')} gwei` };
+          } else {
+            const why = await revertReason(provider, wallet.address, it.tx, rc.blockNumber);
+            results[s.i] = { status: 'fail', tx: s.hash, key: it.key, label: it.label,
+              detail: '链上执行失败（已回滚）' + (why ? '：' + why : '') };
+          }
+        }));
+        if (pending.size) await sleep(1000);
+      }
+      for (const s of pending.values()) {
+        results[s.i] = { status: 'fail', pending: true, tx: s.hash, key: items[s.i].key, label: items[s.i].label,
+          detail: `等待确认超时（已广播，可能仍在打包，请先到区块浏览器核对，勿立刻重发）：${s.hash}` };
+      }
+    }
+    return results;
+  }
+
   async function buildSweepPlans({ provider, master, children, tokens, chainId }) {
     const fee = await provider.getFeeData();
     const gp = feeUnit(fee, chainId);
@@ -289,6 +377,22 @@ export function createEngine(ethers, io = {}) {
     const results = [];
     const { wallet, scope } = ctx;
     const provider = wallet.provider;
+    // 流水线模式（ctx.pipeline，真实模式）：call/approve 步骤先排队，读/检查步骤照常先行，
+    // 全部排完后按 nonce 连续广播、集中查回执（绑定→授权→认购 3 次等确认变 1 次）。
+    // 只适用于读/检查不依赖前面写步骤结果的动作（如认购）；模拟模式不排队，行为不变。
+    const pipe = ctx.mode === 'real' && !!ctx.pipeline;
+    const queue = [];   // {r, tx, label, gasLimit, extra, warn}
+    const flushPipe = async () => {
+      if (!queue.length) return;
+      const items = queue.splice(0);
+      const res = await sendPipeline(ctx, items);
+      items.forEach((q, i) => {
+        Object.assign(q.r, res[i]);
+        if (q.extra) q.r.detail += q.extra;
+        if (q.warn && q.r.status === 'ok') q.r.status = 'warn';
+      });
+    };
+    const dropPipe = why => { for (const q of queue.splice(0)) { q.r.status = 'skip'; q.r.detail = why; } };
     for (const raw of steps || []) {
       const label = raw.label || raw.type;
       const r = { label, status: 'ok', detail: '' };
@@ -318,7 +422,8 @@ export function createEngine(ethers, io = {}) {
           const args = (s.args || []).map((a, i) => convertArg(a, fn.inputs[i]));
           const data = iface.encodeFunctionData(fn, args);
           const value = s.valueWei ? BigInt(s.valueWei) : ethers.parseEther(String(s.value || '0'));
-          Object.assign(r, await sendOrSim(ctx, { to: s.to, data, value }, label));
+          if (pipe) queue.push({ r, tx: { to: s.to, data, value }, label, gasLimit: BigInt(s.gasLimit || 600000) });
+          else Object.assign(r, await sendOrSim(ctx, { to: s.to, data, value }, label));
           if (ctx.mode === 'sim' && r.status === 'ok') ctx.simNote = '注意：模拟时前面的链上步骤（如绑定、授权）并没有真正执行，所以依赖它们的后续步骤显示回滚（bind / allowance 等）属于预期。';
         } else if (s.type === 'approve') {
           const tok = s.token, sp = s.spender;
@@ -333,12 +438,16 @@ export function createEngine(ethers, io = {}) {
           if (al >= need) { r.status = 'skip'; r.detail = `授权已足够 (${al} ≥ ${need})${balNote}`; }
           else {
             const amt = s.max ? ethers.MaxUint256 : need;
-            Object.assign(r, await sendOrSim(ctx, { to: tok, data: ERC20.encodeFunctionData('approve', [sp, amt]), value: 0n }, label));
-            r.detail += ` 授权 ${amt === ethers.MaxUint256 ? '无限' : amt} 给 ${sp}${balNote}`;
+            if (pipe) queue.push({ r, tx: { to: tok, data: ERC20.encodeFunctionData('approve', [sp, amt]), value: 0n }, label, gasLimit: BigInt(s.gasLimit || 120000), extra: ` 授权 ${amt === ethers.MaxUint256 ? '无限' : amt} 给 ${sp}${balNote}`, warn: bal < need });
+            else {
+              Object.assign(r, await sendOrSim(ctx, { to: tok, data: ERC20.encodeFunctionData('approve', [sp, amt]), value: 0n }, label));
+              r.detail += ` 授权 ${amt === ethers.MaxUint256 ? '无限' : amt} 给 ${sp}${balNote}`;
+            }
             if (ctx.mode === 'sim' && r.status === 'ok') ctx.simNote = '注意：模拟时前面的链上步骤（如绑定、授权）并没有真正执行，所以依赖它们的后续步骤显示回滚（bind / allowance 等）属于预期。';
           }
           if (bal < need && r.status !== 'fail') r.status = r.status === 'skip' ? 'skip' : 'warn';
         } else if (s.type === 'api') {
+          await flushPipe();   // API 可能要用 {lastTx}，先把排队的交易广播并确认
           const spec = tpl({ url: raw.url, method: raw.method, headers: raw.headers, body: raw.body, auth: raw.auth }, scope);
           const m = (spec.method || 'GET').toUpperCase();
           if (ctx.mode === 'sim' && m !== 'GET' && !raw.sendInSim) { r.status = 'skip'; r.detail = `模拟模式不发送写入型 API：${m} ${spec.url} ${spec.body ? JSON.stringify(spec.body).slice(0, 200) : ''}`; }
@@ -350,6 +459,7 @@ export function createEngine(ethers, io = {}) {
             if (!resp.ok) r.status = raw.optional ? 'warn' : 'fail';
           }
         } else if (s.type === 'wait') {
+          await flushPipe();
           if (ctx.mode === 'real') await new Promise(res => setTimeout(res, Number(s.ms || 1000)));
           r.status = ctx.mode === 'real' ? 'ok' : 'skip'; r.detail = `等待 ${s.ms}ms`;
         } else throw new Error('未知步骤类型 ' + s.type);
@@ -358,8 +468,10 @@ export function createEngine(ethers, io = {}) {
       }
       results.push(r);
       // 真实模式：失败即停止；模拟模式：链上步骤失败继续，以便看到完整流程，但检查失败停止
-      if (r.status === 'fail') break;
+      // 流水线排队中的交易还没广播：检查/读取失败就整批不发，避免半截注册
+      if (r.status === 'fail') { dropPipe('前置检查未通过，未广播'); break; }
     }
+    await flushPipe();
     return results;
   }
 
@@ -406,5 +518,5 @@ export function createEngine(ethers, io = {}) {
     }
   }
 
-  return { ERC20, MC, tpl, getPath, cond, fmtDateTz, frag, convertArg, decodeErr, makeProvider, tokenMeta, balances, quoteTx, sendOrSim, runSteps, login, siweMessage, buildSweepPlans, gasPad, feeUnit, planChildSweep };
+  return { ERC20, MC, tpl, getPath, cond, fmtDateTz, frag, convertArg, decodeErr, makeProvider, tokenMeta, balances, quoteTx, sendOrSim, sendPipeline, runSteps, login, siweMessage, buildSweepPlans, gasPad, feeUnit, planChildSweep };
 }

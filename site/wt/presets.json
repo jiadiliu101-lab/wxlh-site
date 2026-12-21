@@ -220,7 +220,8 @@
        "abi": "function bind(address)",
        "args": [
         "{inviter}"
-       ]
+       ],
+       "gasLimit": 250000
       },
       {
        "type": "read",
@@ -288,7 +289,8 @@
        "label": "授权 USDT（只授权本档确切金额）",
        "token": "{c.payToken}",
        "spender": "{c.subscription}",
-       "amountWei": "{payWei}"
+       "amountWei": "{payWei}",
+       "gasLimit": 120000
       },
       {
        "type": "call",
@@ -297,7 +299,8 @@
        "abi": "function subscribe(uint8)",
        "args": [
         "{tier}"
-       ]
+       ],
+       "gasLimit": 600000
       }
      ]
     },
@@ -461,7 +464,8 @@
        "abi": "function bind(address)",
        "args": [
         "{inviter}"
-       ]
+       ],
+       "gasLimit": 250000
       },
       {
        "type": "read",
@@ -529,7 +533,8 @@
        "label": "授权 USDT（只授权本档确切金额）",
        "token": "{c.payToken}",
        "spender": "{c.subscription}",
-       "amountWei": "{payWei}"
+       "amountWei": "{payWei}",
+       "gasLimit": 120000
       },
       {
        "type": "call",
@@ -538,7 +543,8 @@
        "abi": "function subscribe(uint8)",
        "args": [
         "{tier}"
-       ]
+       ],
+       "gasLimit": 600000
       }
      ]
     },
